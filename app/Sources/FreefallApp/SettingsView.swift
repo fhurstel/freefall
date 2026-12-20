@@ -84,6 +84,21 @@ struct SettingsView: View {
                     }
                     Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
                 }
+                Toggle("Show Freefall in the Dock", isOn: $state.showDock)
+                Toggle("Keep the command window floating", isOn: $state.floatingCommands)
+                Picker("Caption colors", selection: $state.captionPreset) {
+                    ForEach(CaptionPreset.allCases, id: \.self) { preset in
+                        Text(preset.rawValue).tag(preset)
+                    }
+                }
+                HStack {
+                    Text("Caption preview").foregroundStyle(state.captionPreset.ink ?? P.ink)
+                        .padding(.vertical, 5).padding(.horizontal, 10)
+                        .background(state.captionPreset.surface ?? P.surfaceSunken, in: Capsule())
+                    Button("Show on screen") { state.overlay.model.say("Here is a sample caption.") }
+                }
+                Text("Try typing “Make captions yellow on black” or “Reset captions”.")
+                    .font(T.callout).foregroundStyle(P.ink2)
                 Toggle("Show the buddy", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
             }
@@ -183,6 +198,20 @@ struct SettingsView: View {
                     TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
                         .onSubmit { state.brainSettingsChanged() }
                 }
+            }
+            if state.useChatGPTPlan {
+                LabeledContent("ChatGPT presets") {
+                    Menu("Select model") {
+                        ForEach(["gpt-5.6-luna", "gpt-5.6-sol", "default"], id: \.self) { id in
+                            Button(id == "default" ? "Codex default" : id) {
+                                state.model = id
+                                state.brainSettingsChanged()
+                            }
+                        }
+                    }.frame(width: 175)
+                }
+                Text("Model access varies by account. If the Codex default fails, try gpt-5.6-luna.")
+                    .font(T.callout).foregroundStyle(P.ink2)
             }
             ModelPicksNote(provider: state.provider, model: state.model)
             ChatGPTPlanRow(state: state)
@@ -366,6 +395,23 @@ struct SettingsView: View {
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
                 Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
                     .font(T.callout).foregroundStyle(P.ink2)
+            }
+            Section(header: FormHeader("Local voice review")) {
+                Toggle("Review push-to-talk requests before sending", isOn: $state.reviewVoice)
+                Text("Review uses the selected downloaded model or Parakeet v3, with Apple on-device recognition as a backup. Edit the words or discard them. Live uses its own microphone stream.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+                Button(state.reviewRecording?.test == true ? "Finish test" : "Test microphone locally · 8 seconds") {
+                    if state.reviewRecording?.test == true { state.stopListening() }
+                    else { state.startListening(testLocal: true) }
+                }
+                .disabled(state.live || state.reviewText != nil || state.reviewID != nil ||
+                          (state.listening && state.reviewRecording?.test != true))
+                if !state.reviewNote.isEmpty {
+                    Text(state.reviewNote).font(T.callout).textSelection(.enabled)
+                }
+                if !state.speechSource.isEmpty {
+                    LabeledContent("Last speech source") { Text(state.speechSource) }
+                }
             }
             Section(header: FormHeader("Speech to text")) {
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
@@ -556,7 +602,7 @@ struct SettingsView: View {
                     DropMark(size: 36)
                     VStack(alignment: .leading) {
                         Text("Freefall").font(T.title)
-                        Text("Version \(Freefall.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
+                        Text(Freefall.isPreview ? "Mac preview · based on \(Freefall.version)" : "Version \(Freefall.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
             }

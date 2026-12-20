@@ -372,6 +372,8 @@ public struct InputNack: Codable, Equatable, Sendable {
 /// as a model task (origin "model"): a replayed title may be model text, so
 /// it never becomes a remembered task or preference. Absent = typed by the user.
 public struct InputTextAppend: Codable, Equatable, Sendable {
+    public var live_text: Bool? = nil
+    public var pointer: ClientState.Point? = nil
     public var text: String
     public var replay: Bool?
     public var routine_only: Bool? = nil
@@ -478,6 +480,7 @@ public struct FrameMeta: Codable, Equatable, Sendable {
 // MARK: - Typed payloads (brain -> client)
 
 public struct SessionCreated: Codable, Equatable, Sendable {
+    public var live_text: Bool? = nil
     public var routines: Bool? = nil
     public var session: String
     public var brain: String?
@@ -637,6 +640,7 @@ public struct NamedRoutine: Codable, Equatable, Sendable {
 }
 
 public struct TaskUpdated: Codable, Equatable, Sendable {
+    public var speech_source: String? = nil
     public var routine: RoutinePlan? = nil
     public var task_id: String
     public var state: String
@@ -672,6 +676,7 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
         } else {
             notes = nil
         }
+        speech_source = try? c.decode(String.self, forKey: .speech_source)
         origin = try? c.decode(String.self, forKey: .origin)
         routine = try? c.decode(RoutinePlan.self, forKey: .routine)
     }
@@ -703,12 +708,14 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Freefall {
+    public static let isPreview = Bundle.main.bundleIdentifier == "com.github.fhurstel.freefall.preview"
+    public static var profileName: String { isPreview ? "Freefall Preview" : "Freefall" }
     public static let version = "0.3.0"
     public static let clientName = "Freefall.app/0.3"
     /// Value put in kCGEventSourceUserData on every event Freefall posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
-    public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
+    public static let defaultBrainURL = isPreview ? "ws://127.0.0.1:18765/v1/session" : "ws://127.0.0.1:8765/v1/session"
     public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
     /// Instant commands that need no model or key (src/freefall/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]

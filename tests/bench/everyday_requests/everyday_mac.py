@@ -28,7 +28,12 @@ def _calculate(keys: str) -> str | None:
     """What Calculator shows after `keys` then `=`: left to right, like its
     basic mode. None when the keys are not a sum."""
     parts = re.findall(r"\d+(?:\.\d+)?|[+\-*/x]", keys.replace(" ", ""))
-    if not parts or "".join(parts) != keys.replace(" ", "") or not parts[0][0].isdigit():
+    if (
+        len(parts) % 2 == 0
+        or any(not x[0].isdigit() for x in parts[::2])
+        or "".join(parts) != keys.replace(" ", "")
+        or not parts[0][0].isdigit()
+    ):
         return None
     value = float(parts[0])
     for op, num in zip(parts[1::2], parts[2::2]):
@@ -55,6 +60,7 @@ class FakeMac:
     key_app: str | None = None
     # Calculator: keys since the last result, and what the display shows.
     calc_input: str = ""
+    evaluated: str = ""
     calc_display: str = "0"
     # Safari's page: how far it is scrolled, its tab, its zoom, reloads.
     page_y: int = 0
@@ -103,11 +109,12 @@ class FakeMac:
 
     def _calc_key(self, key: str) -> None:
         if key in ("=", "return", "enter"):
+            self.evaluated = self.calc_input
             self.calc_display = _calculate(self.calc_input) or self.calc_display
             self.calc_input = ""
             return
         if key in ("escape", "c"):
-            self.calc_input, self.calc_display = "", "0"
+            self.calc_input, self.calc_display, self.evaluated = "", "0", ""
             return
         if re.fullmatch(r"[0-9+\-*/.x]", key):
             self.calc_input += key

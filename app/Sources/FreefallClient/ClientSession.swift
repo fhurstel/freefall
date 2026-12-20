@@ -513,6 +513,22 @@ public final class ClientSession {
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
 
+    public func sendReviewed(_ text: String, pointer: CGPoint) -> Bool {
+        guard mayTalk, !stopped, live == nil else { return false }
+        var request = InputTextAppend(text: text)
+        request.pointer = ClientState.Point(x: pointer.x.rounded(), y: pointer.y.rounded())
+        send(EventType.inputTextAppend, request)
+        return true
+    }
+
+    public func sendLiveText(_ text: String) -> Bool {
+        guard mayTalk, !stopped, live?.on == true, text.unicodeScalars.count <= 4000 else { return false }
+        var request = InputTextAppend(text: text)
+        request.live_text = true
+        send(EventType.inputTextAppend, request)
+        return true
+    }
+
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         guard mayTalk else { return }
         talk.keep(chunk)

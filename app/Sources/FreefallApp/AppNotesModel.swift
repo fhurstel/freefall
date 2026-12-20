@@ -42,7 +42,9 @@ final class AppNotesModel: ObservableObject {
             return
         }
         working = true
-        let runner = UpdateCheck.Runner(command: cmd)
+        var environment = ProcessInfo.processInfo.environment
+        if Freefall.isPreview { environment["FREEFALL_DATA_DIR"] = AppState.memoryDirectory.path }
+        let runner = UpdateCheck.Runner(command: cmd, environment: environment)
         work.async { [weak self] in
             let got = runner.run(arguments, timeout: 30).flatMap(AppNotes.parse)
             DispatchQueue.main.async {

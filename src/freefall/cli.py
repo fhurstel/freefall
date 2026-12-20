@@ -1166,6 +1166,7 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
         stt,
         decider,
         partial_every_s=cfg.partial_every_s,
+        fixed_frames=True,
         on_intent=on_intent,
         on_final=on_final,
         early=early_enabled(cfg),
@@ -1566,13 +1567,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.set_defaults(func=cmd_serve)
     speech = sub.add_parser("speech-model", help="on-device speech-to-text: download, check or remove the model")
-    speech.add_argument("action", choices=["install", "status", "remove"])
+    speech.add_argument("action", choices=["install", "status", "remove", "preview"])
     speech.add_argument(
         "model",
         nargs="?",
         default="parakeet:v3",
         choices=["parakeet:v3", "canary:180m-flash", "whisper:small", "whisper:turbo"],
     )
+    speech.add_argument("--language", default="")
     speech.set_defaults(func=cmd_speech_model)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
@@ -1879,6 +1881,29 @@ def cmd_speech_model(args):
 
     from .audio import local_speech
 
+    if args.action == "preview":
+        # Raw 24 kHz mono PCM16 on stdin only. No server, audio files or planner.
+        from .audio.utterance import clean_transcript, is_stop
+        from .audio.vad import EnergyVAD
+
+        limit = 120 * 24000 * 2
+        pcm = sys.stdin.buffer.read(limit + 1)
+        if len(pcm) > limit or len(pcm) % 2:
+            return 2
+        detector = EnergyVAD(rate=24000, frame_ms=20, hangover_ms=520)
+        # Use the onset decision only. Preserve the whole push, including pauses.
+        if not any(event.kind == "start" for event in detector.feed(pcm, emit_speech=False) + detector.flush()):
+            return 2
+        try:
+            text = clean_transcript(local_speech._run(args.model, pcm, 24000, args.language))
+        except Exception:
+            return 1
+        if not text:
+            return 2
+        if is_stop(text):
+            return 3
+        print(text)
+        return 0
     if args.action == "remove":
         try:
             local_speech.remove(args.model)

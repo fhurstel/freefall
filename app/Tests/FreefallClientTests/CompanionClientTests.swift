@@ -191,3 +191,24 @@ final class FakeInputs: AudioInputListing {
         #expect(mic.deviceID == nil && !mic.running)  // default device, never opened here
     }
 }
+
+@MainActor @Test func reviewedRequestsAndLiveFollowupsUseSeparateRoutes() throws {
+    let client = ClientSession(config: SessionConfig())
+    var sent: [Envelope] = []
+    client.connection.sentTap = { sent.append($0) }
+    let target = CGPoint(x: 21, y: 35)
+    #expect(!client.sendLiveText("not connected"))
+    #expect(client.sendReviewed("click", pointer: target))
+    let request = try #require(sent.last).payload(InputTextAppend.self)
+    #expect(request.text == "click" && request.live_text == nil)
+    #expect(request.pointer == ClientState.Point(x: 21, y: 35))
+    client.handle(Envelope(type: EventType.liveState, ts: 0, data: ["on": true, "provider": "fake:x"]))
+    #expect(!client.sendReviewed("click", pointer: target))
+    #expect(client.sendLiveText("the other one"))
+    let live = try #require(sent.last).payload(InputTextAppend.self)
+    #expect(live.live_text == true && live.pointer == nil)
+    #expect(!client.sendLiveText(String(repeating: "x", count: 4001)))
+    client.userStop()
+    #expect(!client.sendLiveText("late message"))
+    #expect(!client.sendReviewed("click", pointer: target))
+}

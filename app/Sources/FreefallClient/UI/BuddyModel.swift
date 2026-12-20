@@ -93,6 +93,7 @@ public final class BuddyModel: ObservableObject {
     @Published public var state: BuddyState = .idle
     @Published public var labelText: String = ""
     @Published public private(set) var pose = Pose()
+    @Published public var captionPreset: CaptionPreset = .system
     @Published public var bubble: Bubble?
     @Published public var confirm: Confirm?
     @Published public var micLevel: Double = 0

@@ -36,8 +36,16 @@ struct PopoverView: View {
             if let offer = state.modelOffer {
                 modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)
             }
-            askField.padding(.horizontal, 14)
-            talkHint.padding(.horizontal, 14).padding(.top, 6)
+            if state.reviewText != nil {
+                ReviewCard(state: state).padding(.horizontal, 14)
+            } else {
+                askField.padding(.horizontal, 14)
+                talkHint.padding(.horizontal, 14).padding(.top, 6)
+                if !state.speechSource.isEmpty && !state.live {
+                    Text("Last voice input · " + state.speechSource).font(T.caption).foregroundStyle(P.ink2)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 4)
+                }
+            }
             if let note = state.talkMovedNote ?? state.shortcutNote {
                 shortcutNotice(note, dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
             }
@@ -145,7 +153,7 @@ struct PopoverView: View {
     var header: some View {
         HStack(spacing: 8) {
             DropMark(size: 16)
-            Text("Freefall").font(T.headline).foregroundStyle(P.ink)
+            Text(Freefall.profileName).font(T.headline).foregroundStyle(P.ink)
             Spacer()
             HStack(spacing: 5) {
                 Circle().fill(statusText.1).frame(width: 6, height: 6)
@@ -174,7 +182,8 @@ struct PopoverView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
             .help("Talk: hold \(state.companion.talk.display)")
-            TextField("Ask Freefall to do something", text: $state.draft)
+            .disabled(state.live || state.reviewID != nil)
+            TextField(state.live ? "Send a follow-up to Live" : "Ask Freefall to do something", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
@@ -236,10 +245,14 @@ struct PopoverView: View {
             Circle().fill(state.live ? P.canopy : P.ink3).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Live").font(T.label).foregroundStyle(P.ink)
-                Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
+                Text(state.liveMuted && state.live ? "Muted · screen still shared" : state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
                     .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
             }
             Spacer()
+            if state.live {
+                Button(state.liveMuted ? "Unmute" : "Mute") { state.toggleLiveMute() }
+                    .help("Mute stops the mic. Live screen sharing continues.")
+            }
             Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
                 .toggleStyle(.switch).controlSize(.small).labelsHidden()
                 .accessibilityLabel("Live mode")
@@ -359,6 +372,10 @@ struct PopoverView: View {
 
     var footer: some View {
         HStack(spacing: 14) {
+            Button(state.floatingCommands ? "Unpin" : "Pin") {
+                state.floatingCommands.toggle()
+                if state.floatingCommands { state.showReview() }
+            }.buttonStyle(LinkButton()).help("Keep the command window open while using other apps")
             Button("History", action: openHistory).buttonStyle(LinkButton())
             Button("Settings", action: openSettings).buttonStyle(LinkButton())
             Spacer()

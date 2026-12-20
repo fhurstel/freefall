@@ -87,6 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
 
+        state.overlay.model.captionPreset = state.captionPreset
+        state.changeDock = { enabled in NSApp.setActivationPolicy(enabled ? .regular : .accessory) }
+        if state.showDock { state.changeDock(true) }
+        state.showReview = { [weak self] in self?.showCommandPanel() }
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
@@ -155,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             p.makeKeyAndOrderFront(nil)
             return
         }
-        guard commandBoxPresentation == .popover, let b = statusItem?.button, let screen = b.window?.screen else {
+        guard !state.floatingCommands, commandBoxPresentation == .popover, let b = statusItem?.button, let screen = b.window?.screen else {
             showCommandPanel()
             return
         }
@@ -247,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         p.titleVisibility = .hidden
         p.titlebarAppearsTransparent = true
         p.level = .floating
+        p.isMovableByWindowBackground = true
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -540,6 +545,14 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else if let i = argv.firstIndex(of: "--self-test"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
 } else {
+    if Freefall.isPreview {
+        let data = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".freefall-preview")
+        KeychainStore.service = "com.github.fhurstel.freefall.preview"
+        AppState.memoryDirectory = data
+        UserDefaults.standard.register(defaults: ["mode": "dry-run", "showDock": true,
+                                                  "floatingCommands": true, "reviewVoice": true])
+        AppState.shared.brain.baseEnvironment["FREEFALL_DATA_DIR"] = data.path
+    }
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

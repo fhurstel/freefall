@@ -57,8 +57,32 @@ class EnergyVAD:
     _peak_db: float = -120.0  # loudest chunk of this utterance
     _active: bool = False
     _buf: bytearray = field(default_factory=bytearray)
-    _pre: list[bytes] = field(default_factory=list)
+    _pre: bytearray = field(default_factory=bytearray)
     _total_samples: int = 0
+    _onset_tail: bytes = b""
+    _frames: bytes = b""
+    frame_ms: int = 0  # optional fixed analysis interval for continuous streams
+
+    def _onset(self, pcm: bytes) -> bool:
+        # Analyze the same 10 ms slices regardless of transport boundaries.
+        # Check the actual sample count even for fractional frame rates.
+        data = self._onset_tail + pcm
+        step = max(1, self.rate // 100) * 2
+        complete = len(data) // step * step
+        self._onset_tail = data[complete:]
+        for pos in range(0, complete, step):
+            db = rms_dbfs(data[pos : pos + step])
+            if db <= max(self.min_db, self.noise_db + self.margin_db):
+                self._voiced_samples = 0
+                self._peak_db = -120.0
+                self.noise_db = 0.99 * self.noise_db + 0.01 * db
+                continue
+            self._peak_db = max(self._peak_db, db)
+            self._voiced_samples += step // 2
+            if self._voiced_samples * 1000 >= self.start_ms * self.rate:
+                self._onset_tail = b""
+                return True
+        return False
 
     @property
     def _t(self) -> float:
@@ -66,27 +90,39 @@ class EnergyVAD:
 
     def feed(self, pcm: bytes, *, emit_speech: bool = True) -> list[VADEvent]:
         """Process every sample. Callers can skip the growing speech snapshot between partials."""
+        if self.frame_ms <= 0:
+            return self._feed(pcm, emit_speech=emit_speech)
+        width = 2 * max(1, self.rate * self.frame_ms // 1000)
+        data = self._frames + pcm
+        limit = len(data) // width * width
+        self._frames = data[limit:]
+        events = []
+        for i in range(0, limit, width):
+            events.extend(self._feed(data[i : i + width], emit_speech=emit_speech and i + width == limit))
+        return events
+
+    def _feed(self, pcm: bytes, *, emit_speech: bool) -> list[VADEvent]:
         # Count PCM16 samples so fractional milliseconds survive across chunks.
         if not pcm:
             return []
         samples = len(pcm) // 2
         self._total_samples += samples
-        db = rms_dbfs(pcm)
-        voiced = db > max(self.min_db, self.noise_db + self.margin_db)
-        if not voiced and not self._active:
-            self.noise_db = 0.95 * self.noise_db + 0.05 * db
         out: list[VADEvent] = []
         if not self._active:
-            self._pre = (self._pre + [pcm])[-10:]
-            self._voiced_samples = self._voiced_samples + samples if voiced else 0
-            self._peak_db = max(self._peak_db, db) if voiced else -120.0
-            if self._voiced_samples * 1000 >= self.start_ms * self.rate:
+            # Preserve onset even with very small packets, bound by audio time.
+            self._pre.extend(pcm)
+            if self._onset(pcm):
                 self._active = True
                 self._silent_samples = 0
                 self._steady_samples = 0
-                self._buf = bytearray(b"".join(self._pre))
+                self._buf = self._pre.copy()
                 out.append(VADEvent("start", t=self._t))
+                self._pre.clear()
+            else:
+                del self._pre[: -max(2, self.rate // 2)]
             return out
+        db = rms_dbfs(pcm)
+        voiced = db > max(self.min_db, self.noise_db + self.margin_db)
         self._buf.extend(pcm)
         if voiced:
             self._peak_db = max(self._peak_db, db)
@@ -109,7 +145,7 @@ class EnergyVAD:
             self._voiced_samples = 0
             self._peak_db = -120.0
             self._buf = bytearray()
-            self._pre = []
+            self._pre.clear()
         return out
 
     def utterance(self) -> bytes:
@@ -133,8 +169,14 @@ class EnergyVAD:
             self._steady_samples = samples
 
     def flush(self) -> list[VADEvent]:
+        tail, self._frames = self._frames, b""
+        events = self._feed(tail, emit_speech=False) if tail else []
+        self._pre.clear()
+        self._onset_tail = b""
+        self._voiced_samples = 0
+        self._peak_db = -120.0
         if self._active and self._buf:
             self._active = False
             pcm, self._buf = bytes(self._buf), bytearray()
-            return [VADEvent("end", pcm, self._t)]
-        return []
+            events.append(VADEvent("end", pcm, self._t))
+        return events

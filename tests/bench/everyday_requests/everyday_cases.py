@@ -79,6 +79,7 @@ def calculator_sum(m: FakeMac, o: Outcome) -> str | None:
     return _first(
         None if "Calculator" in m.running else "Calculator never opened",
         None if not m.typed.get("Finder") else f"typed into Finder: {m.typed['Finder']!r}",
+        None if m.evaluated == "2+2" and not m.calc_input else "2+2 was not completed",
         None if m.calc_display == "4" else f"Calculator shows {m.calc_display!r}",
         None if m.opens.count("Calculator") == 1 else f"opened Calculator {m.opens.count('Calculator')} times",
         _done(o),

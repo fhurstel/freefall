@@ -320,6 +320,8 @@ class Session:
         # Live start attempts so far: a late stop of an older Live reports its
         # end only when no newer attempt came since (live_stop, public #1374).
         self.live_starts = 0
+        self.speech_sources: dict[int, str] = {}
+        self._transcribed_by = ""
         # Set from session.create: the app the client aims input at, if any.
         self.target_app = None
         # What the client's frames show: "screen" (the whole display, the
@@ -498,6 +500,7 @@ class Session:
             # The app names every company these send data to in its disclosure,
             # including for a brain it did not start (public #1250).
             stt=self.cfg.stt,
+            live_text=True,
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
@@ -637,7 +640,9 @@ class Session:
                 f"push to talk: {self.cfg.stt} could not transcribe ({type(exc).__name__}); using {spec} on this computer"
             )
             try:
-                return await make_stt(spec, self.cfg).transcribe(pcm, 24000)
+                result = await make_stt(spec, self.cfg).transcribe(pcm, 24000)
+                self._transcribed_by = spec + " (local fallback)"
+                return result
             except Exception:
                 raise exc from None
 
@@ -650,6 +655,19 @@ class Session:
     async def listen(self, pcm, early=None, transcript: str | None = None):
         try:
             failure = None
+            self._transcribed_by = (
+                "Apple on device"
+                if transcript is not None
+                else (
+                    self.cfg.stt
+                    if local_speech.is_local(self.cfg.stt)
+                    else "Local Whisper"
+                    if self.cfg.stt.startswith("whisper-local")
+                    else {"openai": "OpenAI", "groq": "Groq", "gemini": "Gemini", "deepseek": "DeepSeek"}.get(
+                        self.cfg.stt.partition(":")[0], "Configured speech service"
+                    )
+                )
+            )
             text = transcript
             if text is None and early is not None:
                 # Started in the pause before release; None when they spoke
@@ -674,7 +692,9 @@ class Session:
                 await self.stop()
                 return
             if not self.guard_tripped():
-                await self.start(text, user=True)  # spoken by the user
+                started = await self.start(text, user=True)
+                if started and "task_id" in started:
+                    self.speech_sources[started["task_id"]] = self._transcribed_by
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -791,6 +811,35 @@ class Session:
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
                 self.audio.clear()
             case "input.text.append":
+                if "live_text" in d and not isinstance(d["live_text"], bool):
+                    raise ValueError("invalid live text flag")
+                if d.get("live_text"):
+                    text = d.get("text")
+                    if (
+                        not isinstance(text, str)
+                        or not text.strip()
+                        or len(text) > 4000
+                        or set(d) != {"text", "live_text"}
+                    ):
+                        raise ValueError("invalid live text")
+                    if is_stop(text):
+                        await self.stop()
+                        await self.live_stop()
+                        return
+                    if not self.live or self.guard_tripped() or self.stopping:
+                        await self.emit("error", code="live_text", message="Live is unavailable. Nothing was sent.")
+                        return
+                    backend = self.live.backend
+                    if getattr(backend, "text_turns", True) is False:
+                        await self.emit("error", code="live_text", message="This Live model accepts only voice.")
+                        return
+                    # Never submit to the regular planner on failure.
+                    try:
+                        async with asyncio.timeout(3):
+                            await backend.send_text(text)
+                    except Exception:
+                        await self.emit("error", code="live_text", message="Could not confirm delivery to Live.")
+                    return
                 replay = d.get("replay", False)
                 if not isinstance(replay, bool):
                     raise ValueError("invalid replay flag")
@@ -960,6 +1009,8 @@ class Session:
                 if not routine and self._published_tasks.get(t.id) == version:
                     continue
                 data = self.describe(t)
+                if t.id in self.speech_sources:
+                    data["speech_source"] = self.speech_sources[t.id]
                 if routine and data["state"] == "done":
                     # Always sent, even when "done" already went out without it.
                     data["routine"] = candidate.payload()

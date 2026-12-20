@@ -347,3 +347,96 @@ private func runOverlayErrorReset(_ state: AppState) {
     #expect(state.overlay.model.state == .waiting && state.overlay.model.confirm != nil)
     state.endLive(notify: false)
 }
+
+@MainActor @Test func reviewNeverDispatchesBeforeApproval() async {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    let originalTasks = state.tasks
+    state.reviewVoice = true
+    var shown = 0
+    state.showReview = { shown += 1 }
+    state.reviewRecognizer = { audio, _, _ in
+        #expect(audio == Data([1, 2, 3, 4]))
+        return .draft("Open Mail", "Parakeet v3")
+    }
+    state.startListening()
+    mic.emit(Data([1, 2, 3, 4]))
+    state.stopListening()
+    for _ in 0..<100 where state.reviewID != nil { await Task.yield() }
+    #expect(state.reviewText == "Open Mail")
+    #expect(state.speechSource == "Parakeet v3")
+    #expect(state.tasks == originalTasks)
+    #expect(state.pendingText.isEmpty)
+    #expect(shown == 1)
+    state.reviewText = "Open Notes"
+    state.discardReview()
+    #expect(state.reviewText == nil && state.reviewPointer == nil)
+}
+
+@MainActor @Test func localMicTestAndStopDoNotQueueTasks() async {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    state.session = nil
+    state.status = .off
+    state.reviewRecognizer = { _, _, _ in .draft("scroll down", "Parakeet v3") }
+    state.startListening(testLocal: true)
+    mic.emit()
+    state.stopListening()
+    for _ in 0..<100 where state.reviewID != nil { await Task.yield() }
+    #expect(state.reviewNote.contains("scroll down"))
+    #expect(state.session == nil && state.pendingText.isEmpty && state.reviewText == nil)
+    state.startListening(testLocal: true)
+    mic.emit()
+    state.stopListening()
+    state.stop()
+    await Task.yield()
+    #expect(state.reviewNote.isEmpty && state.reviewText == nil)
+}
+
+@MainActor @Test func muteStopsCaptureAndKeepsTheLiveSession() {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    state.setLive(true)
+    state.toggleLiveMute()
+    #expect(state.live && state.liveMuted && mic.stops == 1)
+    state.toggleLiveMute()
+    #expect(state.live && !state.liveMuted && mic.starts == 2)
+    state.endLive(notify: false)
+    #expect(!state.live && !state.liveMuted)
+}
+
+@Test func reviewBufferIsBoundedAndSingleUse() {
+    let recording = ReviewRecording(test: false)
+    recording.append(Data(repeating: 3, count: SpeechFallback.maxBytes + 1))
+    #expect(recording.take() == nil)
+    let short = ReviewRecording(test: true)
+    short.append(Data([1, 2]))
+    #expect(short.take() == Data([1, 2]))
+    #expect(short.take() == nil)
+}
+
+@Test func captionsRecognizeOnlyCompleteCommands() {
+    #expect(CaptionPreset.command("Make captions yellow on black.") == .yellow)
+    #expect(CaptionPreset.command("Set captions to white on blue") == .blue)
+    #expect(CaptionPreset.command("Reset captions") == .system)
+    #expect(CaptionPreset.command("Type reset captions") == nil)
+    #expect(CaptionPreset.command("Reset captions and quit") == nil)
+}
+
+@Test func speechSourceSurvivesTheNumericTaskDecoder() throws {
+    let bytes = Data(#"{"task_id":7,"title":"Scroll","state":"active","speech_source":"Parakeet"}"#.utf8)
+    #expect(try JSONDecoder().decode(TaskUpdated.self, from: bytes).speech_source == "Parakeet")
+}
+
+@MainActor @Test func reviewedRequestsCannotCrossSessions() {
+    let state = watchState(FakeMic())
+    state.reviewText = "Open Calculator"
+    state.reviewPointer = CGPoint(x: 2, y: 4)
+    state.reviewSession = state.session
+    state.session = ClientSession(config: SessionConfig())
+    state.submitReview()
+    #expect(state.reviewText == "Open Calculator")
+    #expect(state.reviewNote.contains("Nothing was sent"))
+    state.discardReview()
+    #expect(state.reviewSession == nil)
+}

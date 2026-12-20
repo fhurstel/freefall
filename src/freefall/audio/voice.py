@@ -88,6 +88,8 @@ class VoicePipeline:
     on_intent: Callable[[str], Awaitable[None] | None] | None = None
     on_final: Callable[[str], Awaitable[None] | None] | None = None
 
+    fixed_frames: bool = False
+
     async def _addressed(self, text: str, partial: bool = False) -> tuple[float | None, float]:
         """P(addressed to agent). For partials, batch `intent_complete` in the
         same call and return the smaller of the two probabilities, so we only
@@ -165,7 +167,11 @@ class VoicePipeline:
         try:
             async for pcm, rate in chunks:
                 if vad is None:
-                    vad = EnergyVAD(rate=rate)
+                    vad = (
+                        EnergyVAD(rate=rate, frame_ms=20, hangover_ms=520)
+                        if self.fixed_frames
+                        else EnergyVAD(rate=rate)
+                    )
                 # Copy the utterance so far only when we can submit it.
                 partial_due = (
                     accept_partials

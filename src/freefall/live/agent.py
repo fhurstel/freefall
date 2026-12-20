@@ -304,6 +304,8 @@ class LiveAgent:
         self.last_act_t: float | None = None
         self.agent_text = ""
         self.user_text = ""
+        self._caption_id = ""
+        self._caption_final = False
         self.closed = False
         # Full-duplex models (gemini-live-duplex-1) send no `interrupted` and
         # cancel no tool calls: the agent does both when the user talks.
@@ -486,6 +488,14 @@ class LiveAgent:
                     self._cancelled_calls.add(cid_str)
                     task.cancel()
         elif ev.kind == "transcript_in":
+            # Speech starts define the display order. ASR finals can arrive
+            # much later, even after a subsequent utterance has completed.
+            if ev.item_id and self._caption_id and (ev.item_id != self._caption_id or self._caption_final):
+                if ev.final and self.duplex and is_stop(ev.text):
+                    await self._spoken_stop()
+                return
+            if ev.item_id:
+                self._caption_final = ev.final
             self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
@@ -505,6 +515,8 @@ class LiveAgent:
             self.metrics.speech_events.append((s.clock.now(), ev.active))
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
+                self._caption_id = ev.item_id
+                self._caption_final = False
                 self.user_text = ""
                 if self.duplex:
                     self.heard_stop = False

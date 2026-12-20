@@ -294,13 +294,14 @@ public struct SpeechBubble: View {
     public let bubble: BuddyModel.Bubble
     public let time: Double
     public let tailOnLeft: Bool
+    var preset: CaptionPreset = .system
 
     public var body: some View {
         let shown = String(bubble.text.prefix(bubble.visible(at: time)))
         HStack(spacing: 1) {
             Text(shown)
                 .font(Theme.Typography.bubble)
-                .foregroundStyle(bubble.style == .transcript ? Theme.Palette.ink2 : Theme.Palette.ink)
+                .foregroundStyle(preset.ink ?? (bubble.style == .transcript ? Theme.Palette.ink2 : Theme.Palette.ink))
             if bubble.style == .transcript {
                 Rectangle().fill(Theme.Palette.canopy).frame(width: 1.5, height: 15)
                     .opacity(time.truncatingRemainder(dividingBy: 1) < 0.5 ? 1 : 0)
@@ -312,6 +313,7 @@ public struct SpeechBubble: View {
         .padding(.vertical, 9)
         .padding(.leading, 12 + (tailOnLeft ? 8 : 0))
         .padding(.trailing, 12 + (tailOnLeft ? 0 : 8))
+        .background(BubbleShape(tailOnLeft: tailOnLeft).fill(preset.surface ?? .clear))
         .floatingSurface(BubbleShape(tailOnLeft: tailOnLeft), material: .regularMaterial)
         .opacity(bubble.opacity(at: time))
         .offset(y: -4 * (1 - bubble.opacity(at: time)))

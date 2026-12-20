@@ -36,7 +36,7 @@ final class UpdateController: NSObject {
             return URL(fileURLWithPath: p)
         }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Freefall")
+            .appendingPathComponent(Freefall.profileName)
     }
 
     init(state: AppState, appURL: URL = Bundle.main.bundleURL,
@@ -51,6 +51,7 @@ final class UpdateController: NSObject {
     /// On launch: count the launch of a just-installed build, watch its brain,
     /// and start the daily timer (which does nothing while the setting is off).
     func start() {
+        guard !Freefall.isPreview else { return }
         installer.recordLaunch(version: current)
         state.brainHealth = { [weak self] ok in self?.brainResult(ok: ok) }
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.dailyTick() }
@@ -102,6 +103,7 @@ final class UpdateController: NSObject {
     }
 
     var menuEnabled: Bool {
+        guard !Freefall.isPreview else { return false }
         switch phase {
         case .checking, .downloading, .installing: return false
         default: return true
@@ -110,6 +112,7 @@ final class UpdateController: NSObject {
 
     /// The menu item's action: what the next step is depends on the phase.
     @objc func menuAction() {
+        guard !Freefall.isPreview else { return }
         switch phase {
         case .idle: check(.user)
         case .available(let o): askToDownload(o)

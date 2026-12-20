@@ -334,6 +334,33 @@ final class AppState: ObservableObject {
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
+    @Published var showDock = false {
+        didSet { defaults.set(showDock, forKey: "showDock"); changeDock(showDock) }
+    }
+    var changeDock: (Bool) -> Void = { _ in }
+    @Published var floatingCommands = false {
+        didSet { defaults.set(floatingCommands, forKey: "floatingCommands") }
+    }
+    @Published var captionPreset = CaptionPreset.system {
+        didSet {
+            defaults.set(captionPreset.rawValue, forKey: "captionPreset")
+            overlay.model.captionPreset = captionPreset
+        }
+    }
+    @Published var reviewVoice = false {
+        didSet { defaults.set(reviewVoice, forKey: "reviewVoice") }
+    }
+    @Published var reviewRecording: ReviewRecording?
+    @Published var reviewID: UUID?
+    @Published var reviewText: String?
+    @Published var speechSource = ""
+    @Published var reviewNote = ""
+    var reviewPointer: CGPoint?
+    weak var reviewSession: ClientSession?
+    var showReview: () -> Void = {}
+    var reviewRecognizer: (Data, String, String) async -> ReviewResult = ReviewResult.recognize
+    @Published var supportsLiveText = false
+    @Published var liveMuted = false
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
@@ -450,6 +477,10 @@ final class AppState: ObservableObject {
         self.microphones = microphones
         self.mic = mic
         let d = store
+        showDock = d.bool(forKey: "showDock")
+        floatingCommands = d.bool(forKey: "floatingCommands")
+        reviewVoice = d.bool(forKey: "reviewVoice")
+        captionPreset = CaptionPreset(rawValue: d.string(forKey: "captionPreset") ?? "") ?? .system
         // Not ⌃Space on a Mac where macOS switches the input source on it: the
         // default, and a saved ⌃Space once (the popover says so). Sample and
         // self-test settings keep the plain default.
@@ -626,7 +657,7 @@ final class AppState: ObservableObject {
     var sharedApp: String? { privateApp.isEmpty ? nil : privateApp }
 
     var menuBarActivity: MenuBarActivity {
-        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
+        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || (live && !liveMuted))
     }
 
     /// The streaming indicator line, while connected.
@@ -946,6 +977,7 @@ final class AppState: ObservableObject {
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
+            self.supportsLiveText = created.live_text == true
             self.brainSession = created.session
             self.brainReportsVoiceLocal = created.voice_local
             self.brainReportsDecider = created.decider
@@ -1010,7 +1042,13 @@ final class AppState: ObservableObject {
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }
-        s.events.task = { [weak self] t in self?.taskUpdated(t) }
+        s.events.task = { [weak self, weak s] t in
+            guard let self, self.session === s else { return }
+            if let source = t.speech_source, t.state == "active", self.reviewText == nil {
+                self.speechSource = String(source.prefix(60))
+            }
+            self.taskUpdated(t)
+        }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
@@ -1032,6 +1070,17 @@ final class AppState: ObservableObject {
     func ask(_ text: String, replay: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        if !replay, applyCaptionCommand(t) { draft = ""; return }
+        if live && !replay {
+            if Self.stopPhrase(t) { stop(); setLive(false); draft = ""; return }
+            guard !liveProvider.hasPrefix("gemini-duplex:"), supportsLiveText, status == .connected, disclosureAccepted,
+                  consent.covers(recipients(includeLive: true)), session?.sendLiveText(t) == true else {
+                overlay.model.showError("Live text unavailable. Your draft is still here.")
+                return
+            }
+            draft = ""
+            return
+        }
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
@@ -1174,6 +1223,13 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        if reviewRecording != nil {
+            mic.stop()
+            endAudioCapture()
+            reviewRecording = nil
+            listening = false
+        }
+        discardReview()
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
@@ -1203,6 +1259,7 @@ final class AppState: ObservableObject {
                 self.overlay.model.setMicLevel(lv)
             }
         }
+        let local = requiresLive ? nil : reviewRecording
         mic.onChunk = { [weak self] c in
             guard let self else { return }
             self.audioWatchLock.lock()
@@ -1210,6 +1267,11 @@ final class AppState: ObservableObject {
             self.audioWatchLock.unlock()
             guard current == gen else { return }
             if requiresLive && !self.live { return }
+            if let local {
+                local.append(c)
+                self.noteAudio(gen, at: self.audioClock())
+                return
+            }
             self.audioSeq &+= 1
             self.session?.sendAudio(c, seq: self.audioSeq)
             self.noteAudio(gen, at: self.audioClock())
@@ -1269,7 +1331,7 @@ final class AppState: ObservableObject {
     /// without PCM stops: Live ends, push to talk stops listening. Quiet
     /// audio still delivers PCM, so it stays healthy.
     func checkMicrophoneAudio() {
-        guard listening || live else { return }
+        guard listening || (live && !liveMuted) else { return }
         let now = audioClock()
         audioWatchLock.lock()
         let stalled = audioWatch.check(now: now)
@@ -1300,6 +1362,10 @@ final class AppState: ObservableObject {
     /// the screen and acts through the same safety gate and modes.
     func setLive(_ on: Bool) {
         if on == live { return }
+        if on && (reviewRecording != nil || reviewID != nil || reviewText != nil) {
+            overlay.model.showError("Finish or discard the local recording first")
+            return
+        }
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
@@ -1325,14 +1391,32 @@ final class AppState: ObservableObject {
             return
         }
         live = true
+        liveMuted = false
         liveDetail = "Starting"
         if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
     }
 
+    func toggleLiveMute() {
+        guard live else { return }
+        if !liveMuted {
+            liveMuted = true
+            endAudioCapture()
+            mic.stop()
+            overlay.model.setMicLevel(0)
+        } else {
+            guard disclosureAccepted, consent.covers(recipients(includeLive: true)),
+                  !voiceKeptLocal, !voiceStaysLocal else { return }
+            beginAudioCapture(requiresLive: true)
+            do { try mic.start(); liveMuted = false }
+            catch { endAudioCapture(); overlay.model.showError("Microphone unavailable") }
+        }
+    }
+
     func endLive(notify: Bool) {
         guard live else { return }
         live = false
+        liveMuted = false
         liveDetail = nil
         mic.stop()
         endAudioCapture()
@@ -1342,9 +1426,23 @@ final class AppState: ObservableObject {
     }
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
-    func startListening() {
+    func startListening(testLocal: Bool = false) {
         session?.stopSpeaking()  // the talk shortcut silences Freefall at once
-        guard !listening, !live else { return }
+        if reviewText != nil { showReview(); return }
+        guard !listening, !live, reviewID == nil else { return }
+        if testLocal {
+            reviewRecording = ReviewRecording(test: true)
+            reviewNote = "Listening on this Mac…"
+            mic.deviceID = chosenMicrophone
+            beginAudioCapture(requiresLive: false)
+            do { try mic.start(); listening = true }
+            catch { endAudioCapture(); reviewRecording = nil; reviewNote = "Microphone unavailable" }
+            let capture = reviewRecording
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak capture] in
+                if let capture, let self, self.reviewRecording === capture { self.stopListening() }
+            }
+            return
+        }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         // A denied microphone records silence: say so instead of showing Listening.
         if let problem = checkReadiness(for: .spoken) {
@@ -1354,7 +1452,16 @@ final class AppState: ObservableObject {
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
         mic.deviceID = chosenMicrophone
-        session?.beginTalk()
+        reviewNote = ""
+        speechSource = ""
+        if reviewVoice {
+            reviewSession = session
+            reviewRecording = ReviewRecording(test: false)
+            let capture = reviewRecording
+            DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self, weak capture] in
+                if let capture, let self, self.reviewRecording === capture { self.stopListening() }
+            }
+        } else { session?.beginTalk() }
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
@@ -1362,6 +1469,7 @@ final class AppState: ObservableObject {
             overlay.model.set(state: .listening)
         } catch {
             endAudioCapture()
+            reviewRecording = nil
             overlay.model.showError("Microphone unavailable")
         }
     }
@@ -1371,6 +1479,11 @@ final class AppState: ObservableObject {
         mic.stop()
         endAudioCapture()
         listening = false
+        if let local = reviewRecording {
+            overlay.model.set(state: .thinking)
+            finishReview(local)
+            return
+        }
         session?.endAudio()
         overlay.model.set(state: .thinking)
     }
@@ -1553,7 +1666,7 @@ enum HistoryStore {
     /// Off for `--self-test`: its dry run never reads or joins the user's history.
     static var enabled = true
     static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Freefall")
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(Freefall.profileName)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("history.json")
     }
