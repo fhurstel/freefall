@@ -2043,6 +2043,7 @@ class Brain:
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
         moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
+        already_repeated = self._repeat_streak >= 1
         if acts == self._prev_actions and not moved:
             self._repeat_streak += 1
         else:
@@ -2050,7 +2051,8 @@ class Brain:
         self._prev_actions = list(acts)
         if len(self._repeat_blocked) == len(acts):
             result.status = "stuck"
-            result.error = ("skipped repeated actions: " + "; ".join(self._repeat_blocked))[:300]
+            reason = "skipped a third attempt at the same actions" if already_repeated else "skipped repeated actions"
+            result.error = (reason + ": " + "; ".join(self._repeat_blocked))[:300]
             return True
         if self._repeat_streak == 1:
             self.feedback.append(
