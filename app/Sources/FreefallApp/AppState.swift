@@ -133,6 +133,11 @@ final class AppState: ObservableObject {
     /// `init(store:)` instead: tests run in parallel, and one that swapped this
     /// global changed the settings another test's AppState read.
     static var store = UserDefaults.standard
+
+    static func registerPreviewDefaults(in preferences: UserDefaults) {
+        preferences.register(defaults: ["mode": InputMode.dryRun.rawValue, "showDock": true,
+                                        "floatingCommands": true, "reviewVoice": true])
+    }
     /// Where task memory lives; `--self-test` points it at its own folder.
     static var memoryDirectory = MemoryStore.defaultDirectory
     static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))

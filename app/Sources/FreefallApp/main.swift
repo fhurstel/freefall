@@ -549,8 +549,7 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
         let data = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".freefall-preview")
         KeychainStore.service = "com.github.fhurstel.freefall.preview"
         AppState.memoryDirectory = data
-        UserDefaults.standard.register(defaults: ["mode": "dry-run", "showDock": true,
-                                                  "floatingCommands": true, "reviewVoice": true])
+        AppState.registerPreviewDefaults(in: .standard)
         AppState.shared.brain.baseEnvironment["FREEFALL_DATA_DIR"] = data.path
     }
     let delegate = AppDelegate()

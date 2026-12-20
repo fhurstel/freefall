@@ -37,6 +37,7 @@ enum SelfTest {
         let port = freePort()
         store.set("ws://127.0.0.1:\(port)/v1/session", forKey: "brainURL")
         store.set("Demo", forKey: "provider")  // never the first-model pick: no key lookup, no Codex, no Ollama
+        if Freefall.isPreview { AppState.registerPreviewDefaults(in: store) }
         AppState.store = store
         AppState.memoryDirectory = out.appendingPathComponent("memory", isDirectory: true)
         HistoryStore.enabled = false
@@ -44,6 +45,7 @@ enum SelfTest {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let state = AppState.shared
+        state.brain.baseEnvironment["FREEFALL_DATA_DIR"] = AppState.memoryDirectory.path
         state.brainKeys = { _ in [:] }
         state.savedKeyAccounts = { [] }
         state.quietSessions = true
@@ -90,6 +92,11 @@ enum SelfTest {
         switch state.demo {
         case .done(let planned, let said):
             result["ok"] = result["disclosure_gate_held"] as? Bool == true
+            if Freefall.isPreview {
+                let ready = state.mode == .dryRun && state.reviewVoice && state.showDock && state.floatingCommands
+                result["preview_defaults"] = ready
+                result["ok"] = ready && result["ok"] as? Bool == true
+            }
             result["demo"] = "done"
             result["planned_steps"] = planned
             result["said"] = said
