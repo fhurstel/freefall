@@ -12,6 +12,15 @@ from test_instant import NoNetwork, ack, client, send, until
 @pytest.mark.parametrize(
     ("request_text", "destination"),
     [
+        (
+            "Open up System Settings, find the Wi-Fi I'm connected to and circle my MAC address.",
+            "Wi-Fi Address (circle)",
+        ),
+        (
+            "Open System Settings and find the WiFi network I’m currently connected to, then circle my MAC address",
+            "Wi-Fi Address (circle)",
+        ),
+        ("Find my current Wi-Fi network and highlight the MAC address", "Wi-Fi Address (circle)"),
         ("Open up a new tab, do like a simple search for the weather.", "https://www.google.com/search?q=the+weather"),
         ("Open a new tab and search for rock climbing", "https://www.google.com/search?q=rock+climbing"),
         ("Find the weather in Seattle.", "https://www.google.com/search?q=weather+in+Seattle"),
@@ -34,6 +43,8 @@ def test_single_destination(request_text, destination):
 @pytest.mark.parametrize(
     "text",
     [
+        "Open System Settings, find the Wi-Fi I'm connected to and change my MAC address",
+        "Find the Wi-Fi I'm connected to and circle my MAC address and disconnect",
         "open a new tab and send this",
         "open a new tab and search for rain then download the results",
         "find my emails",
@@ -119,5 +130,77 @@ def test_already_frontmost_app_is_not_reopened_even_during_animation(monkeypatch
             s.state["frontmost_app"] = "Finder"
             b._turn_actions = []
             assert not b._repeats(cmd)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_live_navigation_waits_for_client_and_deduplicates_within_turn(monkeypatch, ok):
+    from freefall.live import LiveAgent, LiveEvent
+    from freefall.live.fake import FakeLiveBackend
+
+    as_brain_host(monkeypatch, "macos")
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive", decider="local") as (ws, s):
+            s.capabilities.add("mac.verified-open")
+            s.platform = "macos"
+            backend = FakeLiveBackend()
+            backend.name = "test:transport"
+            agent = s.live = LiveAgent(s, backend, None, None)
+            await agent.start()
+            try:
+                assert "navigate" in backend.tools
+                req = "Open System Settings, find the Wi-Fi I'm connected to and circle my MAC address"
+                first = asyncio.create_task(agent.tool_navigate(req))
+                assert (await until(ws, "computer.safety.finished"))["outcome"] == "allow"
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert not first.done()
+                assert c["verified_open"] and c["line"] == 'open "Wi-Fi Address (circle)"'
+                await ack(ws, c, ok=ok, error=None if ok else "Could not verify the address")
+                result = await asyncio.wait_for(first, 2)
+                assert result["ok"] is ok
+                assert not (await agent.tool_navigate(req))["ok"]
+                assert not (await agent.tool_act(["press cmd+t"]))["ok"]
+                assert s.serial == 1 and not s.user_tasks
+                await agent._on_event(LiveEvent("turn_complete"))
+                second = asyncio.create_task(agent.tool_task("delegate", "open a new tab"))
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["verified_open"] and c["line"] == 'open "New Browser Tab"'
+                await ack(ws, c)
+                assert (await asyncio.wait_for(second, 2))["verified"]
+                assert s.serial == 2
+            finally:
+                await agent.close()
+                s.live = None
+
+    asyncio.run(run())
+
+
+def test_live_navigation_respects_mode_target_and_uncertain_answers(monkeypatch):
+    from freefall.live import LiveAgent
+    from freefall.live.fake import FakeLiveBackend
+    from freefall.decide.local import LocalDecider
+
+    as_brain_host(monkeypatch, "macos")
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (_, s):
+            backend = FakeLiveBackend()
+            agent = s.live = LiveAgent(s, backend, None, LocalDecider())
+            s.platform = "macos"
+            assert not agent.mac_navigation_enabled()
+            s.capabilities.add("mac.verified-open")
+            for mode, target in [("guide", None), ("dry-run", None), ("background", None), ("drive", "Safari")]:
+                s.mode, s.target_app = mode, target
+                assert not (await agent.tool_navigate("open a new tab"))["ok"]
+            s.mode, s.target_app = "drive", None
+            assert not (await agent.tool_navigate("change my Wi-Fi password"))["ok"]
+            assert not (await agent.tool_navigate("open a new tab"))["ok"]  # scripted backend
+            assert not (await agent.tool_check("Is the tab open?"))["ok"]
+            assert not s.acted and s.serial == 0
+            s.live = None
 
     asyncio.run(run())

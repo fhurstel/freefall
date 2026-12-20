@@ -1165,6 +1165,16 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
+    def can_verify_mac_open(self, mode=None):
+        return (
+            (mode or self.mode) == "drive"
+            and not self.target_app
+            and self.capture_mode == "screen"
+            and self.platform == "macos"
+            and "mac.verified-open" in self.capabilities
+            and not self.local
+        )
+
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1189,15 +1199,7 @@ class Session:
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
             intent = None
-            if (
-                user
-                and (mode or self.mode) == "drive"
-                and not self.target_app
-                and self.capture_mode == "screen"
-                and self.platform == "macos"
-                and "mac.verified-open" in self.capabilities
-                and not self.local
-            ):
+            if user and self.can_verify_mac_open(mode):
                 from .. import mac_navigation
 
                 intent = mac_navigation.match(text)
@@ -1681,7 +1683,7 @@ class Session:
         finally:
             self.acting, self.acting_owner = False, None
 
-    async def live_act(self, lines):
+    async def live_act(self, lines, *, verified_open=False):
         """Live tool `act`: the same path as MCP act (safety gate, modes).
 
         Takes the one acting turn before the first await. Otherwise a typed
@@ -1700,6 +1702,14 @@ class Session:
                 return [self.held_message()]
             await self.fresh()
             try:
+                if verified_open:
+                    if not self.can_verify_mac_open() or not self.live or self.guard_tripped():
+                        return ["denied: verified navigation is unavailable"]
+                    b = self.brain(model=NoModel())
+                    if why := await b._wait_frames():
+                        return ["denied: " + why]
+                    b.executor.verified_open = True
+                    return await b.raw(lines)
                 return await self.brain().raw(lines)
             finally:
                 await self.label("Listening")

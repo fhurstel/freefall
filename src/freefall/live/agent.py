@@ -25,7 +25,7 @@ from typing import Any
 
 from PIL import Image, ImageChops
 
-from .. import draw
+from .. import draw, instant, mac_navigation
 from ..audio.utterance import is_stop
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
@@ -53,6 +53,24 @@ Tools:
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
+
+MAC_PROMPT = """
+For a new browser tab, Google search, opening System Settings, Wi-Fi settings, or circling the connected Wi-Fi network or Wi-Fi MAC address, use navigate once as your first and only action. Wait for the full request. Do not use keyboard shortcuts, clicks, find, draw or delegation for these requests. Use the user's actual search words. Never infer a search from the screen. Report success only after the tool confirms it. On failure explain briefly and stop. Never retry automatically. For other tasks use the regular tools.
+"""
+MAC_NAVIGATE = ToolSpec(
+    "navigate",
+    "Open and verify one Mac destination. Use for new tabs, web searches, System Settings and Wi-Fi.",
+    {
+        "type": "object",
+        "properties": {
+            "request": {
+                "type": "string",
+                "description": "One command: open a new tab, open a new tab and search for QUERY, open System Settings, open Wi-Fi settings, circle my Wi-Fi network, or circle my Wi-Fi MAC address.",
+            },
+        },
+        "required": ["request"],
+    },
+)
 
 ACT_LINE_LIMIT = 12
 OUT_RATE = 24_000  # the agent's voice, PCM16 mono, to the client
@@ -315,12 +333,20 @@ class LiveAgent:
         # Set by a spoken "stop" until the user speaks again: the agent's
         # voice is dropped and its tool calls (duplex ones come late) refused.
         self.heard_stop = False
+        self._navigation_started = False
+
+    def mac_navigation_enabled(self):
+        return getattr(self.s, "can_verify_mac_open", lambda: False)() is True
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
         preference = getattr(self.s, "instruction_hint", "")
         prompt = LIVE_PROMPT + ("\n\n" + preference if isinstance(preference, str) and preference else "")
-        await self.backend.connect(prompt, TOOLS)
+        tools = TOOLS
+        if self.mac_navigation_enabled():
+            prompt = prompt.replace("even mid-sentence", "after hearing the complete request") + MAC_PROMPT
+            tools = [MAC_NAVIGATE, *TOOLS]
+        await self.backend.connect(prompt, tools)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -525,6 +551,7 @@ class LiveAgent:
                     await self._barge_in()
             await s.emit("live.activity", who="user", active=ev.active)
         elif ev.kind == "interrupted":
+            self._navigation_started = False
             # Discard the partial reply before either turn_complete or the next reply arrives.
             self.agent_text = ""
             self.playing_until = NOT_PLAYING
@@ -535,6 +562,7 @@ class LiveAgent:
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
                 await s.emit("live.transcript", role="agent", text=self.agent_text[:8000], final=True)
             self.agent_text = ""
+            self._navigation_started = False
         elif ev.kind == "usage" and ev.usage:
             self.metrics.usage.add(ev.usage)
         elif ev.kind == "error":
@@ -575,6 +603,7 @@ class LiveAgent:
         t0 = self.s.clock.now()
         self.last_tool_t = t0
         handler = {
+            "navigate": self.tool_navigate,
             "act": self.tool_act,
             "find": self.tool_find,
             "check": self.tool_check,
@@ -682,6 +711,34 @@ class LiveAgent:
                     return None, f'{line!r}: use @"description" or a find ref, not raw coordinates'
         return resolved, None
 
+    async def tool_navigate(self, request: str = "") -> dict:
+        """Live model requests stay inside the normal Live turn and safety gate.
+        They never become user-authored tasks or memory entries."""
+        if not self.mac_navigation_enabled() or not isinstance(request, str):
+            return {"ok": False, "error": "Mac navigation unavailable"}
+        intent = mac_navigation.match(request)
+        if intent is None:
+            return {"ok": False, "error": "Unsupported destination. Nothing opened."}
+        denials = self.denials
+        async with self.act_lock:
+            if self.denials != denials:
+                return {"ok": False, "error": QUEUED_AFTER_DENY}
+            if self._navigation_started or self.closed or self.heard_stop:
+                return {"ok": False, "error": "Do not retry. Wait for the next user request."}
+            frame = self.s.ring.newest()
+            if frame is None:
+                return {"ok": False, "error": "No screen frame yet. Nothing opened."}
+            self._navigation_started = True
+            lines = instant.plan(intent, frame.width, frame.height)
+            out = await self.s.live_act(lines, verified_open=True)
+            status = out[-1] if out else "no result"
+            self.last_act_t = self.s.clock.now()
+            if act_failed(status):
+                if act_denied(status):
+                    self.denials += 1
+                return {"ok": False, "error": status, "note": "Stop. Do not repeat the request."}
+            return {"ok": True, "verified": True, "note": "The Mac confirmed the destination. No more actions."}
+
     async def tool_act(self, lines: list[str] | str = ()) -> dict:
         if isinstance(lines, str):
             lines = [l for l in lines.splitlines() if l.strip()]
@@ -696,6 +753,8 @@ class LiveAgent:
         done: list[str] = []
         denials = self.denials
         async with self.act_lock:
+            if self._navigation_started:
+                return {"ok": False, "done": [], "error": "Navigation already attempted. Do not repeat it."}
             if self.denials != denials:
                 return {"ok": False, "done": done, "error": QUEUED_AFTER_DENY}
             # One turn for the whole batch: a typed request, an instant
@@ -748,6 +807,8 @@ class LiveAgent:
             ready.append(p.raw)
         denials = self.denials
         async with self.act_lock:
+            if self._navigation_started:
+                return {"ok": False, "done": [], "error": "Navigation already attempted. Do not repeat it."}
             if self.denials != denials:
                 return {"ok": False, "done": [], "error": QUEUED_AFTER_DENY}
             out = await self.s.live_act(ready)
@@ -768,8 +829,8 @@ class LiveAgent:
             answers = await self.decider.decide([q], images=[frame])
         self.metrics.decisions += 1
         p = answers[0].probability if answers else None
-        if p is None:
-            return {"ok": False, "error": "no answer"}
+        if p is None or p == 0.5:
+            return {"ok": False, "error": "Cannot verify this on screen. Do not claim success."}
         return {"ok": True, "answer": "yes" if p >= 0.5 else "no", "probability": round(p, 2)}
 
     async def tool_say(self, text: str = "") -> dict:
@@ -781,6 +842,10 @@ class LiveAgent:
         if op == "delegate":
             if not text.strip():
                 return {"ok": False, "error": "delegate needs text"}
+            if self.mac_navigation_enabled() and mac_navigation.match(text):
+                return await self.tool_navigate(text)
+            if self._navigation_started:
+                return {"ok": False, "error": "Navigation already attempted. Do not repeat it."}
             try:
                 # The live model wrote this text: never a user task for memory.
                 t = await s.start(text, user=False)

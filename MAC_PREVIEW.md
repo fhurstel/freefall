@@ -59,3 +59,9 @@ With the full screen shared and Live off, hold the talk shortcut and release aft
 - “Open System Settings and find Wi-Fi” opens the pane and looks for its Wi-Fi control. “Circle my Wi-Fi network” highlights the current network name. “Circle my Wi-Fi MAC address” opens the current network's Details sheet and highlights the Wi-Fi address shown there. This can be a private address. No network setting is changed.
 
 These checks depend on the app's accessibility controls. If a tab cannot be verified, check the browser before repeating the request. If Settings has a dialog open, finish or cancel that dialog first. If screen updates stop, use **Settings → Privacy → Reconnect and check screen**. Other requests can still take multiple planner turns.
+
+### Connected Wi-Fi address and Live
+
+In Drive, say “Open up System Settings, find the Wi-Fi I’m connected to and circle my MAC address.” The preview opens the connected network's Details sheet and circles the value beside **Wi-Fi address**. It does not change the private address setting. Close the sheet with **Cancel** before repeating this test.
+
+Live can request these same verified actions through the Mac navigation tool when the whole screen is shared in Drive. The Mac checks the result before replying to Live. A second navigation attempt in the same reply is blocked. If the local screen checker cannot tell whether an action worked, it reports uncertainty. For private details, leave Live off because Live shares screen frames with its provider.

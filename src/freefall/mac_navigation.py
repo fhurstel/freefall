@@ -53,10 +53,25 @@ def match(text: str) -> Intent | None:
     if re.fullmatch(_OPEN + _SETTINGS, low):
         return Intent("open", text="System Settings", verified=True)
     # The destination is a fixed pane or a specific read-only annotation.
-    low = low.replace(",", "")
+    low = low.replace(",", "").replace("mac-address", "mac address")
+    low = re.sub(r"^" + _OPEN + _SETTINGS + r" (?=(?:find|locate|check|go to|show|open) )", "", low)
+    low = re.sub(r"^locate ", "find ", low)
     low = re.sub(r"^" + _OPEN + _SETTINGS + r" (?:and (?:then )?|to )", "", low)
     low = re.sub(r" (?:in|under) " + _SETTINGS + "$", "", low)
     low = re.sub(r"^" + _OPEN, "", low)
+    # Dictation may omit commas and apostrophes, or say "network" explicitly.
+    # Match the entire request so "turn it off" never becomes navigation.
+    connected = (
+        r"(?:the |my )?(?:current |connected )?"
+        + _WIFI
+        + r"(?: network| connection)?(?: (?:that )?(?:i'm|im|i am|we're|we are) (?:currently )?connected to)?"
+    )
+    if re.fullmatch(
+        connected + r" (?:and |then |and then )?(?:circle|highlight) (?:my |the |its )?"
+        r"(?:wi[ -]?fi )?(?:mac|m a c) address(?: on (?:the )?screen)?",
+        low,
+    ):
+        return Intent("open", text="Wi-Fi Address (circle)", verified=True)
     if re.fullmatch(r"(?:the |my )?" + _WIFI + r"(?: settings| connection| pane)?", low):
         return Intent("open", text="Wi-Fi Settings", verified=True)
     if re.fullmatch(r"(?:circle|highlight) (?:the |my )?" + _WIFI + r"(?: settings)?", low):
