@@ -212,3 +212,15 @@ final class FakeInputs: AudioInputListing {
     #expect(!client.sendLiveText("late message"))
     #expect(!client.sendReviewed("click", pointer: target))
 }
+
+@MainActor
+@Test func instructionsRemainSeparateFromTaskMemory() {
+    let session = ClientSession(config: SessionConfig())
+    var sent: [Envelope] = []
+    session.connection.sentTap = { sent.append($0) }
+    session.setMemory("", instructions: String(repeating: "🚲", count: 605))
+    session.setMemory("Recent tasks")
+    #expect(sent.first?.data["text"]?.string == "")
+    #expect(sent.first?.data["instructions"]?.string?.unicodeScalars.count == WireLimits.instructionChars)
+    #expect(sent.last?.data["instructions"] == nil)
+}

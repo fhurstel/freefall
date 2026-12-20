@@ -290,6 +290,8 @@ pub struct AxResult {
 #[serde(deny_unknown_fields)]
 pub struct MemorySet {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

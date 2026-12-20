@@ -120,6 +120,7 @@ extension String {
 public enum WireLimits {
     /// `memory.set` text (MAX_MEMORY_CHARS in server/session.py).
     public static let memoryChars = 2_000
+    public static let instructionChars = 600
     /// `answer.insert` text and one `type` line (MAX_TYPE_CHARS in commands.py).
     public static let typeChars = CommandParser.maxTypeChars
 }

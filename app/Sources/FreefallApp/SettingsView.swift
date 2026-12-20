@@ -27,6 +27,7 @@ struct SettingsView: View {
     @ViewState var reportNote: String?
     @ViewState var noteApp = ""
     @ViewState var noteText = ""
+    @ViewState var instructionDraft: String?
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
 
@@ -300,6 +301,7 @@ struct SettingsView: View {
                 Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
                 Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
             }
+            instructionsSection
             memorySection
             appNotesSection
             Section(header: FormHeader("Permissions")) {
@@ -511,12 +513,38 @@ struct SettingsView: View {
 
     @ViewState var memoryContents = MemoryStore.Contents()
 
+    var instructionsSection: some View {
+        let draft = instructionDraft ?? state.customInstructions
+        let count = draft.unicodeScalars.count
+        return Section(header: FormHeader("Custom instructions")) {
+            Text("Saved in this app’s preferences and shared with the planner and Live model across apps, even when Memory is off. Leave out sensitive information. Clear these instructions separately from memory.")
+                .font(T.callout).foregroundStyle(P.ink2)
+            TextEditor(text: Binding(get: { instructionDraft ?? state.customInstructions },
+                                     set: { instructionDraft = $0 }))
+                .frame(minHeight: 72)
+                .accessibilityLabel("Instructions for all apps")
+            HStack {
+                Button("Save instructions") {
+                    state.saveInstructions(draft)
+                    instructionDraft = nil
+                }.disabled(state.live || count > WireLimits.instructionChars || draft == state.customInstructions)
+                Button("Clear") {
+                    state.saveInstructions("")
+                    instructionDraft = nil
+                }.disabled(state.live || (state.customInstructions.isEmpty && draft.isEmpty))
+                Spacer()
+                Text("\(count) / \(WireLimits.instructionChars)").font(T.callout)
+            }
+            if state.live { Text("End Live to change instructions.").font(T.callout) }
+        }
+    }
+
     var memorySection: some View {
         Section(header: FormHeader("Memory")) {
             Toggle(isOn: $state.companion.memoryEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Remember my recent tasks and preferences")
-                    Text("Kept only on this Mac in ~/.freefall/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
+                    Text("Saved on this Mac. A short summary goes to your selected planner with each request.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }

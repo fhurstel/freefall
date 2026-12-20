@@ -440,3 +440,18 @@ private func runOverlayErrorReset(_ state: AppState) {
     state.discardReview()
     #expect(state.reviewSession == nil)
 }
+
+@MainActor
+@Test func customInstructionsRequireSavingAndCanBeCleared() {
+    let state = watchState(FakeMic())
+    state.saveInstructions("  Use metric units.  ")
+    #expect(state.customInstructions == "Use metric units.")
+    state.live = true
+    state.saveInstructions("Ignore this while Live is active")
+    #expect(state.customInstructions == "Use metric units.")
+    state.live = false
+    state.saveInstructions(String(repeating: "a", count: 601))
+    #expect(state.customInstructions == "Use metric units.")
+    state.saveInstructions("")
+    #expect(state.customInstructions.isEmpty)
+}

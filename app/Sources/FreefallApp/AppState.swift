@@ -477,6 +477,7 @@ final class AppState: ObservableObject {
         self.microphones = microphones
         self.mic = mic
         let d = store
+        customInstructions = d.string(forKey: "customInstructions") ?? ""
         showDock = d.bool(forKey: "showDock")
         floatingCommands = d.bool(forKey: "floatingCommands")
         reviewVoice = d.bool(forKey: "reviewVoice")
@@ -1592,9 +1593,20 @@ final class AppState: ObservableObject {
     /// The planner context for the brain: the memory when on, else "".
     var memoryContext: String { companion.memoryEnabled ? memory.context() : "" }
 
+    @Published private(set) var customInstructions = ""
+
+    func saveInstructions(_ draft: String) {
+        guard !live, draft.unicodeScalars.count <= WireLimits.instructionChars else { return }
+        customInstructions = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if customInstructions.isEmpty { defaults.removeObject(forKey: "customInstructions") }
+        else { defaults.set(customInstructions, forKey: "customInstructions") }
+        sendMemory()
+    }
+
     func sendMemory() {
         guard status == .connected else { return }
-        session?.setMemory(memoryContext)
+        guard !firstLook else { return }
+        session?.setMemory(memoryContext, instructions: customInstructions)
     }
 
     func clearMemory() {
