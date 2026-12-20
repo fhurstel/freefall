@@ -421,7 +421,9 @@ struct SettingsView: View {
             }
             Section(header: FormHeader("Local voice review")) {
                 Toggle("Review push-to-talk requests before sending", isOn: $state.reviewVoice)
-                Text("Review uses the selected downloaded model or Parakeet v3, with Apple on-device recognition as a backup. Edit the words or discard them. Live uses its own microphone stream.")
+                Text(state.reviewVoice
+                     ? "Review uses the selected downloaded model or Parakeet v3, with Apple on-device recognition as a backup. Edit the words or discard them. Live uses its own microphone stream."
+                     : "Release the talk shortcut to submit immediately using your selected speech recognizer. Turn on review to edit or discard a local transcript first.")
                     .font(T.callout).foregroundStyle(P.ink2)
                 Button(state.reviewRecording?.test == true ? "Finish test" : "Test microphone locally · 8 seconds") {
                     if state.reviewRecording?.test == true { state.stopListening() }

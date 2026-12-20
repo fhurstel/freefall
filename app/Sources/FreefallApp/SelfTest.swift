@@ -93,7 +93,7 @@ enum SelfTest {
         case .done(let planned, let said):
             result["ok"] = result["disclosure_gate_held"] as? Bool == true
             if Freefall.isPreview {
-                let ready = state.mode == .dryRun && state.reviewVoice && state.showDock && state.floatingCommands
+                let ready = state.mode == .dryRun && !state.reviewVoice && state.showDock && state.floatingCommands
                 result["preview_defaults"] = ready
                 result["ok"] = ready && result["ok"] as? Bool == true
             }

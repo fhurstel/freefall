@@ -1,5 +1,5 @@
 import Foundation
-import FreefallClient
+@testable import FreefallClient
 import FreefallCore
 import Testing
 @testable import FreefallApp
@@ -346,6 +346,23 @@ private func runOverlayErrorReset(_ state: AppState) {
     mic.emit(Data(repeating: 0, count: 1920))  // nor does the recovery
     #expect(state.overlay.model.state == .waiting && state.overlay.model.confirm != nil)
     state.endLive(notify: false)
+}
+
+@MainActor @Test func pushToTalkEndsOnceOnReleaseWithoutReview() throws {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    state.reviewVoice = false
+    let session = try #require(state.session)
+    var ends = 0
+    session.connection.sentTap = { if $0.type == EventType.inputAudioEnd { ends += 1 } }
+    state.startListening()
+    mic.emit(Data([1, 2, 3, 4]))
+    #expect(ends == 0)
+    state.stopListening()
+    #expect(ends == 1)
+    state.stopListening()
+    #expect(ends == 1)
+    #expect(state.reviewText == nil && state.reviewID == nil && !state.listening)
 }
 
 @MainActor @Test func reviewNeverDispatchesBeforeApproval() async {

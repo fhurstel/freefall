@@ -134,10 +134,22 @@ final class AppState: ObservableObject {
     /// global changed the settings another test's AppState read.
     static var store = UserDefaults.standard
 
-    static func registerPreviewDefaults(in preferences: UserDefaults) {
-        preferences.register(defaults: ["mode": InputMode.dryRun.rawValue, "showDock": true,
-                                        "floatingCommands": true, "reviewVoice": true])
+    static func registerPreviewDefaults(
+        in preferences: UserDefaults,
+        hasVoice: (String) -> Bool = { AVSpeechSynthesisVoice(identifier: $0) != nil }
+    ) {
+        var defaults: [String: Any] = ["mode": InputMode.dryRun.rawValue, "showDock": true,
+                                      "floatingCommands": true, "reviewVoice": false]
+        // The empty string is an explicit choice of the Mac's default voice.
+        let ava = "com.apple.voice.premium.en-US.Ava"
+        let system = SpeechSettings.Engine.system.rawValue
+        if preferences.string(forKey: "voiceName") == nil,
+           (preferences.string(forKey: "voiceEngine") ?? system) == system, hasVoice(ava) {
+            defaults["voiceName"] = ava
+        }
+        preferences.register(defaults: defaults)
     }
+
     /// Where task memory lives; `--self-test` points it at its own folder.
     static var memoryDirectory = MemoryStore.defaultDirectory
     static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))

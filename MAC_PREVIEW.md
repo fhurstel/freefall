@@ -6,7 +6,7 @@ A separate Apple silicon build based on Freefall 0.3.0 and upstream commit `67d3
 
 1. Quit the regular Freefall app. Launch **Freefall Preview**. Complete the setup and keep **Dry-run** selected for the first checks. macOS can ask separately for permissions for this local build.
 2. In **Settings → Voice**, choose **Test microphone locally**. Say something, then choose **Finish test** or wait eight seconds. Verify the recognized words and source. The test never starts a task.
-3. Leave **Review push-to-talk requests before sending** on. Hold the displayed talk shortcut, say “Open Calculator,” then release. Edit the transcript to “Open Notes” and discard it. No request should run. Try again and choose **Send request**. Check that the dry run names the edited request.
+3. Hold the talk shortcut, say “Open Calculator,” then release. By default the preview submits once on release using your selected speech recognizer. Check the dry run without pressing **Send request**. To edit or discard a local transcript first, enable **Settings → Voice → Review push-to-talk requests before sending**. Saved preferences take priority.
 4. Type **Make captions yellow on black**, then **Reset captions**. Both commands run locally. **Settings → General** has additional color, Dock and floating window controls.
 5. Choose **ChatGPT plan** in Models and try **gpt-5.6-luna** if available. The preview has its own settings. Switching a model never changes the CLI configuration.
 6. In **Settings → Privacy → Custom instructions**, enter “Use metric units” and save it. This sends your instructions with future plans and the next Live connection even when task memory is off. Check with a unit conversion. Use **Clear** in that section to remove them. End Live before editing. Avoid storing secrets.
@@ -41,6 +41,8 @@ PYTHONPATH=src python scripts/bench_mac_plans.py --use-plan --models gpt-5.6-lun
 ```
 
 ## Live playback and screen checks
+
+For local speech, the preview prefers Ava Premium when installed and otherwise uses the system voice. To download Ava, open **System Settings → Accessibility → Read & Speak**, open the information button beside **System voice**, then find **Ava (Premium)** under English (US). Relaunch the preview. If you already chose a voice, your selection stays in place. To change it, enable **Speak replies** and choose Ava under **Settings → Voice**. The voice download stays on your Mac.
 
 The preview defaults to **Settings → Voice → Live → Speak Live replies on this Mac**. Gemini generates the answer. The Mac reads each completed transcript once instead of streaming the provider audio through the speakers. This adds a pause before speech. Microphone input is replaced with silence while a local reply plays and for 250 ms afterward. Press Esc or **Stop voice** to interrupt. To talk over replies, turn off the local option before starting Live and use headphones. Local playback does not change Gemini's processing or charges.
 
