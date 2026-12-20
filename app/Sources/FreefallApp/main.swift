@@ -538,7 +538,24 @@ final class Hotkey {
 
 let argv = CommandLine.arguments
 let app = NSApplication.shared
-if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
+if Freefall.isPreview && argv.contains("--test-live-audio") {
+    // Explicit diagnostic. Use only the installed preview's opt-in and Google consent.
+    // The bundled test sends a fixed sentence twice and no microphone or screen data.
+    let domain = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier!) ?? [:]
+    guard domain["useInstalledGeminiForLive"] as? Bool == true,
+          (domain["disclosureRecipients"] as? [String])?.contains("Google") == true,
+          domain["provider"] as? String == ChatGPTPlan.providerName,
+          let python = Bundle.main.resourceURL?.appendingPathComponent("brain/python/bin/python3"),
+          let key = KeychainStore.installedGeminiKey(), !key.isEmpty else { exit(2) }
+    let process = Process()
+    process.executableURL = python
+    process.arguments = ["-IB", "-m", "freefall.live.voice_check"]
+    process.environment = ["GEMINI_API_KEY": key, "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"]
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { exit(3) }
+    process.waitUntilExit()
+    exit(process.terminationStatus)
+} else if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { OnboardingRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
     Shots.run(name: argv[i + 1], argv: argv)

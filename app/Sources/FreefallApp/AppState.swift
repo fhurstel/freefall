@@ -270,6 +270,20 @@ final class AppState: ObservableObject {
     /// The Live model's voice plays only with Speak replies on (opt-in, off by
     /// default) and never in a quiet session.
     var liveVoice: Bool { voiceOn && !quietSessions }
+    @Published var localLiveVoice = false {
+        didSet {
+            defaults.set(localLiveVoice, forKey: "localLiveVoice")
+            session?.localLiveVoice = localLiveVoice
+        }
+    }
+    @Published var screenStatus = "Waiting for the first screen frame"
+    @Published var screenArrived = false
+
+    func refreshCapture() {
+        guard !live, !listening, current == nil else { return }
+        recordStatus()
+        connect()
+    }
 
     var speechSettings: SpeechSettings {
         SpeechSettings(enabled: voiceOn, engine: voiceEngine, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
@@ -590,6 +604,7 @@ final class AppState: ObservableObject {
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
+        localLiveVoice = d.object(forKey: "localLiveVoice") as? Bool ?? Freefall.isPreview
         voiceEngine = SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system  // cloud is opt-in
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
@@ -1004,6 +1019,7 @@ final class AppState: ObservableObject {
         cfg.drawingsVisible = drawingsVisible
         overlay.drawing.setVisibleToModel(drawingsVisible)
         cfg.speakLive = liveVoice
+        cfg.localLiveVoice = localLiveVoice
         cfg.speech = speechSettings
         // Read only when the cloud voice is picked; it stays in this process.
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
@@ -1023,6 +1039,21 @@ final class AppState: ObservableObject {
     /// What the app does with a session's events. Separate from opening it,
     /// so tests can drive a session that never connects anywhere.
     func wire(_ s: ClientSession) {
+        screenArrived = false
+        screenStatus = "Waiting for the first screen frame"
+        s.events.frame = { [weak self, weak s] _ in
+            guard let self, let s, self.session === s, !self.quietSessions, !self.firstLook,
+                  s.config.captureEnabled, !s.config.blankFrames, !self.screenArrived else { return }
+            self.screenArrived = true
+            self.screenStatus = "Screen frame received"
+            self.recordStatus()
+        }
+        s.events.screenHold = { [weak self, weak s] reason in
+            guard let self, let s, self.session === s, let reason else { return }
+            self.screenArrived = false
+            self.screenStatus = reason
+            self.recordStatus()
+        }
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -1104,7 +1135,12 @@ final class AppState: ObservableObject {
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
         }
-        s.events.error = { [weak self] e in
+        s.events.error = { [weak self, weak s] e in
+            if let self, let s, self.session === s, ["capture_start", "accessibility"].contains(e.code) {
+                self.screenArrived = false
+                self.screenStatus = e.code == "accessibility" ? "Allow Device Control to hide password fields" : e.message
+                self.recordStatus()
+            }
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
@@ -1215,6 +1251,7 @@ final class AppState: ObservableObject {
         cfg.inputTap = false
         cfg.flyToTargets = drawOnScreen && base.flyToTargets
         cfg.speakLive = false
+        cfg.localLiveVoice = false
         cfg.speech = nil  // silent: no spoken `say`, no Keychain read for a cloud voice
         cfg.speechKey = { nil }
         cfg.onDeviceSpeech = nil

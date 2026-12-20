@@ -259,3 +259,19 @@ def test_custom_instructions_are_explicit_private_and_clearable():
         await s.close()
 
     asyncio.run(run())
+
+
+def test_local_voice_gets_the_whole_completed_turn():
+    from freefall.live.base import LiveEvent
+
+    async def run():
+        s = SimpleNamespace(clock=SimpleNamespace(now=lambda: 1.0), emit=AsyncMock(), emit_media=AsyncMock())
+        agent = LiveAgent(s, Mock(), None, None, speak=False)
+        words = "The beginning. " + "More text. " * 60 + "The end."
+        await agent._on_event(LiveEvent("audio_out", audio=bytes(100)))
+        await agent._on_event(LiveEvent("transcript_out", text=words))
+        await agent._on_event(LiveEvent("turn_complete"))
+        s.emit.assert_awaited_with("live.transcript", role="agent", text=words, final=True)
+        s.emit_media.assert_not_awaited()
+
+    asyncio.run(run())

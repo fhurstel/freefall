@@ -474,3 +474,17 @@ private func runOverlayErrorReset(_ state: AppState) {
     #expect(AppState.liveFailure("429 RESOURCE_EXHAUSTED").contains("quota"))
     #expect(!AppState.liveFailure("403 credential-in-error").contains("credential-in-error"))
 }
+
+@MainActor @Test func screenHoldClearsTheGreenStatusUntilAnotherRealFrame() throws {
+    let state = watchState(FakeMic())
+    let session = try #require(state.session)
+    state.wire(session)
+    state.screenArrived = true
+    session.events.screenHold("Screen paused")
+    #expect(!state.screenArrived && state.screenStatus == "Screen paused")
+    session.events.screenHold(nil)
+    #expect(!state.screenArrived)
+    state.session = nil
+    session.events.screenHold("Old session")
+    #expect(state.screenStatus == "Screen paused")
+}

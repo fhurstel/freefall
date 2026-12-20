@@ -56,9 +56,44 @@ public enum Speech {
     }
 }
 
+/// While reading a completed turn aloud, keep the stream clock running but
+/// replace room audio with silence. The microphone tap runs off the main thread.
+final class ReplyGate {
+    private let lock = NSLock()
+    private var pending = Set<ObjectIdentifier>()
+    private var until = 0.0
+    var now: () -> Double = { ProcessInfo.processInfo.systemUptime }
+
+    func begin(_ id: ObjectIdentifier) {
+        lock.withLock {
+            _ = pending.insert(id)
+            until = now() + 180  // fail open if the OS speech service exits without a callback
+        }
+    }
+
+    func end(_ id: ObjectIdentifier) {
+        lock.withLock {
+            if pending.remove(id) != nil && pending.isEmpty { until = now() + 0.25 }
+        }
+    }
+
+    func reset() {
+        lock.withLock { pending.removeAll(); until = 0 }
+    }
+
+    func filter(_ audio: Data) -> Data {
+        lock.withLock {
+            if now() < until { return Data(count: audio.count) }
+            pending.removeAll()
+            return audio
+        }
+    }
+}
+
 // MARK: - On-device
 
-public final class SystemSpeech: SpeechEngine {
+public final class SystemSpeech: NSObject, SpeechEngine, AVSpeechSynthesizerDelegate {
+    var liveGate: ReplyGate?
     public let name = "system"
     let synth = AVSpeechSynthesizer()
     let voice: AVSpeechSynthesisVoice?
@@ -69,6 +104,8 @@ public final class SystemSpeech: SpeechEngine {
         // AVSpeechUtterance's own scale: 0...1, default 0.5.
         let lo = Double(AVSpeechUtteranceMinimumSpeechRate), hi = Double(AVSpeechUtteranceMaximumSpeechRate)
         self.rate = Float(lo + (hi - lo) * min(1, max(0, rate)))
+        super.init()
+        synth.delegate = self
     }
 
     /// The utterance `speak` plays for a line; nil for a blank one.
@@ -83,10 +120,22 @@ public final class SystemSpeech: SpeechEngine {
 
     public func speak(_ text: String) {
         guard let u = utterance(text) else { return }
+        liveGate?.begin(ObjectIdentifier(u))
         synth.speak(u)  // queued after anything still speaking
     }
 
-    public func stop() { synth.stopSpeaking(at: .immediate) }
+    public func stop() {
+        synth.stopSpeaking(at: .immediate)
+        liveGate?.reset()
+    }
+
+    public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        liveGate?.end(ObjectIdentifier(utterance))
+    }
+
+    public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        liveGate?.end(ObjectIdentifier(utterance))
+    }
 
     /// Installed voices for the Settings picker: (identifier, "Name (language)").
     public static var voices: [(id: String, name: String)] {

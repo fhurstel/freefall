@@ -306,6 +306,11 @@ struct SettingsView: View {
             appNotesSection
             Section(header: FormHeader("Permissions")) {
                 let granted = state.currentPermissions()
+                LabeledContent("Screen check") { Text(state.screenStatus).font(T.callout) }
+                Button("Reconnect and check screen") { state.refreshCapture() }
+                    .disabled(state.live || state.listening || state.current != nil)
+                Text("End Live before reconnecting. If macOS lists an older build, reauthorize this copy of Freefall Preview, then quit and reopen it.")
+                    .font(T.callout).foregroundStyle(P.ink2)
                 permissionRow("Screen Recording", granted.screenRecordingWorks) {
                     PermissionsModel.open("Privacy_ScreenCapture")
                 }
@@ -399,6 +404,10 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Live")) {
+                Toggle("Speak Live replies on this Mac", isOn: $state.localLiveVoice)
+                    .disabled(state.live)
+                Text("Reads the completed reply with the Mac voice. While it speaks, microphone input is replaced with silence to prevent echo. Press Esc to interrupt. Turn this off before starting Live for streaming provider audio. Live still sends your voice and screen to the provider.")
+                    .font(T.callout).foregroundStyle(P.ink2)
                 LabeledContent("Provider") { Text(state.liveProvider).font(T.callout) }
                 if Freefall.isPreview {
                     Toggle("Use regular Freefall’s Gemini key for Live", isOn: $state.useInstalledGeminiForLive)

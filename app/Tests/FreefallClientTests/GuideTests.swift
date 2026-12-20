@@ -304,3 +304,63 @@ final class FakeSink: PCMSink {
         #expect(!errors.value.joined().contains("sk-secret"))
     }
 }
+
+@MainActor @Test func localLiveReadsOnlyCompleteRepliesAndStopsOnExit() {
+    var cfg = SessionConfig()
+    cfg.localLiveVoice = true
+    cfg.speakLive = true
+    let session = ClientSession(config: cfg)
+    let reader = FakeSpeech()
+    session.liveReader = reader
+    var sent = [Envelope]()
+    session.connection.sentTap = { sent.append($0) }
+    session.startLive()
+    #expect(sent.last?.data["speak"]?.bool == false)
+    session.handle(Envelope(type: EventType.liveState, ts: 0, data: ["on": true]))
+    func transcript(_ role: String, _ text: String, _ final: Bool) {
+        session.handle(Envelope(type: EventType.liveTranscript, ts: 0,
+                                data: ["role": .string(role), "text": .string(text), "final": .bool(final)]))
+    }
+    transcript("agent", "The quick brown", false)
+    transcript("user", "Do not repeat me", true)
+    #expect(reader.spoken.isEmpty)
+    let line = "The quick brown fox jumps over the lazy dog and then walks home before dinner."
+    transcript("agent", line, true)
+    #expect(reader.spoken == [line])
+    session.handle(Envelope(type: EventType.liveActivity, ts: 0,
+                            data: ["who": "agent", "active": false, "interrupted": true]))
+    #expect(reader.stops > 0)
+    session.stopLive()
+    transcript("agent", "Late", true)
+    #expect(reader.spoken == [line])
+    session.localLiveVoice = false
+    session.startLive()
+    #expect(sent.last?.data["speak"]?.bool == true)
+    transcript("agent", "No double speaking", true)
+    #expect(reader.spoken == [line])
+}
+
+@Test func liveGatePausesMicrophoneOnlyForPlaybackAndItsTail() {
+    let gate = ReplyGate()
+    var time = 0.0
+    gate.now = { time }
+    let pcm = Data(repeating: 67, count: 1920)
+    let first = NSObject(), second = NSObject()
+    let silence = Data(count: pcm.count)
+    #expect(gate.filter(pcm) == pcm)
+    gate.begin(ObjectIdentifier(first))
+    #expect(gate.filter(pcm) == silence)
+    gate.begin(ObjectIdentifier(second))
+    gate.end(ObjectIdentifier(first))
+    time = 4
+    #expect(gate.filter(pcm) == silence)
+    gate.end(ObjectIdentifier(second))
+    time = 4.15
+    #expect(gate.filter(pcm) == silence)
+    time = 4.26
+    #expect(gate.filter(pcm) == pcm)
+    gate.begin(ObjectIdentifier(first))
+    gate.reset()
+    gate.end(ObjectIdentifier(first))
+    #expect(gate.filter(pcm) == pcm)
+}

@@ -48,6 +48,7 @@ public struct SessionConfig {
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
     /// Live mode: play the agent's voice (brain -> client PCM). Off for freefall-client.
     public var speakLive = false
+    public var localLiveVoice = false
     /// This client streams the microphone (the app). The command-line client
     /// streams none, so its overlay never shows Listening: Live sees the
     /// screen there but hears nothing (public #1182).
@@ -105,6 +106,7 @@ public struct SessionEvents {
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
     public var liveState: (LiveState) -> Void = { _ in }
+    public var screenHold: (String?) -> Void = { _ in }
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
@@ -122,7 +124,18 @@ public final class ClientSession {
     public var confirmCountdown: Double
     /// Live voice playback, copied from `config` so turning spoken replies off
     /// in Settings silences the session that is already open.
-    public var speakLive: Bool { didSet { if oldValue, !speakLive { voice.flush() } } }
+    public var speakLive: Bool { didSet { if oldValue, !speakLive { silenceLive() } } }
+    public var localLiveVoice: Bool {
+        didSet { if oldValue != localLiveVoice { silenceLive() } }
+    }
+    let replyGate = ReplyGate()
+    var liveReader: SpeechEngine?
+    private var acceptingReplies = false
+    private func silenceLive() {
+        voice.flush()
+        liveReader?.stop()
+        replyGate.reset()
+    }
     public var events = SessionEvents()
     public let clock = SessionClock()
     public let executor: Executor
@@ -210,6 +223,7 @@ public final class ClientSession {
         self.config = config
         confirmCountdown = config.confirmCountdown
         speakLive = config.speakLive
+        localLiveVoice = config.localLiveVoice
         self.overlay = overlay
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
@@ -243,13 +257,23 @@ public final class ClientSession {
     public func setSpeech(_ settings: SpeechSettings?, key: () -> String?) {
         speaker?.stop()
         speaker = settings.flatMap { Speech.make($0, openAIKey: key) }
+        liveReader?.stop()
+        liveReader = nil
+        if let settings, settings.enabled {
+            let reader = SystemSpeech(voice: settings.engine == .system ? settings.voice : nil, rate: settings.rate)
+            reader.liveGate = replyGate
+            liveReader = reader
+        }
         if let cloud = speaker as? OpenAISpeech {
             cloud.onError = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         }
     }
 
     /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
-    public func stopSpeaking() { speaker?.stop() }
+    public func stopSpeaking() {
+        speaker?.stop()
+        silenceLive()
+    }
 
     /// One Esc: stop talking and wipe the drawings (the brain hears it).
     /// Esc twice still stops everything.
@@ -276,7 +300,8 @@ public final class ClientSession {
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onEvent = { [weak self] in self?.handle($0) }
         connection.onMedia = { [weak self] m in
-            guard let self, self.mayTalk, m.kind == .voice, self.speakLive, !self.stopped else { return }
+            guard let self, self.mayTalk, m.kind == .voice, self.speakLive, !self.localLiveVoice,
+                  self.acceptingReplies, !self.stopped else { return }
             self.voice.play(m.payload)
         }
         connection.onClose = { [weak self] why in
@@ -319,6 +344,8 @@ public final class ClientSession {
     }
 
     public func close() {
+        acceptingReplies = false
+        stopSpeaking()
         stopped = true
         connection.onEvent = nil
         connection.onOpen = nil
@@ -532,7 +559,7 @@ public final class ClientSession {
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         guard mayTalk else { return }
         talk.keep(chunk)
-        connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
+        connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: replyGate.filter(chunk)))
     }
 
     /// This push to talk's audio, kept on this Mac only for the on-device
@@ -657,12 +684,14 @@ public final class ClientSession {
     public func startLive(provider: String? = nil) {
         stopped = false
         tap?.resetKillSwitch()
-        send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
+        acceptingReplies = true
+        send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive && !localLiveVoice))
     }
 
     public func stopLive() {
+        acceptingReplies = false
         send(EventType.liveStop, [String: String]())
-        voice.flush()
+        silenceLive()
     }
 
     func answerAX(_ q: AXQuery) {
@@ -843,6 +872,7 @@ public final class ClientSession {
 
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
         framesHeld = why.map { ($0, since) }
+        events.screenHold(why?.overlayText)
         if let why {
             events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
             overlay?.model.showError(why.overlayText)
@@ -972,7 +1002,7 @@ public final class ClientSession {
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
-                if !l.on { voice.flush() }
+                if !l.on { acceptingReplies = false; silenceLive() }
                 overlay?.model.set(state: l.on && config.sendsMicrophone ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
@@ -980,11 +1010,15 @@ public final class ClientSession {
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
                 if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
+                if t.role == "agent", t.final == true, live != nil, acceptingReplies,
+                   !stopped, speakLive, localLiveVoice, !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    liveReader?.speak(t.text)
+                }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
-                if a.interrupted == true { voice.flush() }
+                if a.interrupted == true { silenceLive() }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
             }

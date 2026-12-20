@@ -39,3 +39,11 @@ The following optional command uses real ChatGPT plan usage. It submits generate
 ```sh
 PYTHONPATH=src python scripts/bench_mac_plans.py --use-plan --models gpt-5.6-luna gpt-5.6-sol --runs 3
 ```
+
+## Live playback and screen checks
+
+The preview defaults to **Settings → Voice → Live → Speak Live replies on this Mac**. Gemini generates the answer. The Mac reads each completed transcript once instead of streaming the provider audio through the speakers. This adds a pause before speech. Microphone input is replaced with silence while a local reply plays and for 250 ms afterward. Press Esc or **Stop voice** to interrupt. To talk over replies, turn off the local option before starting Live and use headphones. Local playback does not change Gemini's processing or charges.
+
+The command panel reports the first real screen frame received from the current session. **Settings → Privacy → Reconnect and check screen** restarts the connection after permission changes. Stop Live and finish any current task first. A check mark on a previous local build may remain in macOS even if the new build cannot capture. Authorize the current preview for both Screen & System Audio Recording and Device Control and Data Access. The latter lets Freefall mask password fields. Relaunch after changing permissions.
+
+For an optional diagnostic, run the bundled executable with `--test-live-audio` after opting into the regular Freefall Gemini key with ChatGPT plan selected and approving Google. This makes two billable Gemini Live calls using a fixed sample sentence. It compares silence with artificial speaker feedback. It never opens a microphone, shares a screen, enables desktop tools or prints the key.

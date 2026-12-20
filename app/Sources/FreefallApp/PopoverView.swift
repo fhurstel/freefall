@@ -262,6 +262,15 @@ struct PopoverView: View {
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
             liveToggle.padding(.bottom, 3)
+            if state.status == .connected {
+                HStack {
+                    Text(state.screenStatus).font(T.caption).foregroundStyle(state.screenArrived ? P.ink2 : P.hold)
+                    Spacer()
+                    if state.live && state.localLiveVoice && state.voiceOn {
+                        Button("Stop voice") { state.session?.stopSpeaking() }.font(T.caption)
+                    }
+                }
+            }
             if !state.live, let problem = state.liveProblem {
                 Text(problem).font(T.callout).foregroundStyle(P.hold).fixedSize(horizontal: false, vertical: true)
             }
