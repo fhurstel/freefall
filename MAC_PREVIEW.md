@@ -49,3 +49,13 @@ The preview defaults to **Settings → Voice → Live → Speak Live replies on 
 The command panel reports the first real screen frame received from the current session. **Settings → Privacy → Reconnect and check screen** restarts the connection after permission changes. Stop Live and finish any current task first. A check mark on a previous local build may remain in macOS even if the new build cannot capture. Authorize the current preview for both Screen & System Audio Recording and Device Control and Data Access. The latter lets Freefall mask password fields. Relaunch after changing permissions.
 
 For an optional diagnostic, run the bundled executable with `--test-live-audio` after opting into the regular Freefall Gemini key with ChatGPT plan selected and approving Google. This makes two billable Gemini Live calls using a fixed sample sentence. It compares silence with artificial speaker feedback. It never opens a microphone, shares a screen, enables desktop tools or prints the key.
+
+## Dictation in Drive
+
+With the full screen shared and Live off, hold the talk shortcut and release after each request. These examples use a direct Mac action through the normal safety checks without waiting for a planner response.
+
+- “Open a new tab” opens the default browser and checks for another tab.
+- “Open a new tab and search for the weather in Seattle” opens a Google search in the default browser. The query goes to Google. The preview checks for a new tab, the search URL and the page title. It does not read a forecast aloud.
+- “Open System Settings and find Wi-Fi” opens the pane and looks for its Wi-Fi control. “Circle my Wi-Fi network” highlights the current network name. “Circle my Wi-Fi MAC address” opens the current network's Details sheet and highlights the Wi-Fi address shown there. This can be a private address. No network setting is changed.
+
+These checks depend on the app's accessibility controls. If a tab cannot be verified, check the browser before repeating the request. If Settings has a dialog open, finish or cancel that dialog first. If screen updates stop, use **Settings → Privacy → Reconnect and check screen**. Other requests can still take multiple planner turns.

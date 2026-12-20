@@ -265,10 +265,21 @@ class WireSink(Executor):
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.clipboard_said = False
+        self.verified_open = False
         # The brain's stop check (SessionBrain sets it): asked again after the
         # last await before a line is posted.
         self.stopping = lambda: False
         self.releasing = lambda: False
+
+    def frozen(self, frame):
+        # A healthy preview sends at least one frame per second, even when idle.
+        s = self.s
+        return (
+            "mac.verified-open" in s.capabilities
+            and s.mode == "drive"
+            and frame is not None
+            and s.clock.now() - frame.t > 4
+        )
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -299,6 +310,8 @@ class WireSink(Executor):
             frame_seq=frame.seq,
             mode=s.mode,
         )
+        if self.verified_open and cmd.verb == "open":
+            item["verified_open"] = True
         if point := target(cmd, frame):
             item["target"] = point
         if cmd.verb == "copy":
@@ -326,6 +339,8 @@ class WireSink(Executor):
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
+        if cmd.verb in MUTATING and cmd.verb != "release" and self.frozen(s.ring.newest()):
+            return ExecResult(cmd, error="Screen updates stopped. Reconnect and check screen in Privacy.")
         s.sent_cmd_id = s.cmd_id
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if not reply or reply.get("ok") is not True:
@@ -421,6 +436,36 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+
+    async def _wait_frames(self):
+        # Distinguish a stalled stream from an intentional privacy hold.
+        if (
+            isinstance(self.executor, WireSink)
+            and self.executor.frozen(self.ring.newest())
+            and not self.executor.s.frames_held
+        ):
+            fresh = await self.ring.wait_for(
+                lambda f: self.killswitch.stopped or not self.executor.frozen(f), 2, poll=0.1
+            )
+            if fresh is None:
+                return "Screen updates stopped. Use Reconnect and check screen in Settings > Privacy."
+        return await super()._wait_frames()
+
+    def _repeats(self, cmd):
+        # Reopening an already foreground app is not progress, even when
+        # animations keep changing the frame. Allow the first launch.
+        previous = self._turn_actions or self._prev_actions
+        duplicate = (
+            cmd.verb == "open"
+            and self.cfg.app_client
+            and not self.cfg.background
+            and not self.cfg.dry_run
+            and isinstance(self.executor, WireSink)
+            and "mac.verified-open" in self.executor.s.capabilities
+            and previous == [cmd.as_written]
+            and cmd.args["text"].casefold() == (self.frontmost_app() or "").casefold()
+        )
+        return super()._repeats(cmd) or duplicate
 
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when

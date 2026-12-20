@@ -1739,7 +1739,7 @@ final class AppState: ObservableObject {
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
-        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
+        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line, outcome: out), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)
     }
@@ -1758,7 +1758,11 @@ final class AppState: ObservableObject {
 
 extension Step {
     /// Plain words for a command line ("click 712 116" -> "Clicked").
-    static func words(for line: String) -> String {
+    static func words(for line: String, outcome: ExecOutcome? = nil) -> String {
+        if let outcome, !outcome.ok {
+            return "Could not confirm this step" + (outcome.error.map { " (\($0))" } ?? "")
+        }
+        if outcome?.via == "dry-run" { return "Planned " + line }
         guard let c = CommandParser.parse(line)?.command else { return line }
         switch c {
         case .type(let t): return "Typed \"\(t)\""

@@ -1074,7 +1074,11 @@ class Session:
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
-            frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
+            frame_ready=lambda f: (
+                self.frame_hold(f) is None
+                and (self.fresh_after is None or f.t > self.fresh_after)
+                and not sink.frozen(f)
+            ),
             config=BrainConfig(
                 dry_run=self.mode == "dry-run",
                 max_turns=cfg.turns_for(self.mode),
@@ -1184,7 +1188,20 @@ class Session:
             # the app the client reports in front (None when it does not say).
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
-            intent = instant.match(
+            intent = None
+            if (
+                user
+                and (mode or self.mode) == "drive"
+                and not self.target_app
+                and self.capture_mode == "screen"
+                and self.platform == "macos"
+                and "mac.verified-open" in self.capabilities
+                and not self.local
+            ):
+                from .. import mac_navigation
+
+                intent = mac_navigation.match(text)
+            intent = intent or instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if intent is not None:
@@ -1429,6 +1446,7 @@ class Session:
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: Freefall needs Screen Recording to act.")
+                b.executor.verified_open = intent.verified
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
                 await b.raw(lines)

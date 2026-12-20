@@ -174,6 +174,7 @@ class Intent:
     dy: int = 0
     button: str = "left"
     count: int = 1
+    verified: bool = False  # require native verification of this open
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
 

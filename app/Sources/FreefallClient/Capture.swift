@@ -556,7 +556,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     func quietTick() {
         guard !stopped, !snapshotPending, !regionPending else { return }
         let asked = clock.now()
-        guard asked - lastCallback >= options.heartbeat, asked - lastSent >= options.heartbeat else { return }
+        // Invalid or suspended callbacks can keep coming without usable pixels.
+        // After two missed heartbeats only a newer delivered frame wins.
+        let stalled = asked - lastSent >= 2 * options.heartbeat
+        guard stalled || (asked - lastCallback >= options.heartbeat && asked - lastSent >= options.heartbeat) else { return }
         snapshotPending = true
         let generation = filterGeneration
         snapshot(configuration(for: display)) { [weak self] pb in
@@ -565,7 +568,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.snapshotPending = false
                 // A stream callback since speaks for the screen itself; a
                 // filter change since (display move) makes the picture stale.
-                guard let pb, !self.stopped, self.lastCallback < asked, self.filterGeneration == generation else { return }
+                guard let pb, !self.stopped, self.filterGeneration == generation,
+                      (stalled ? self.lastSent : self.lastCallback) < asked else { return }
                 // The pixels were taken after `asked`: that is the earliest they can date from.
                 self.process(pb, status: nil, displayTime: nil, captured: asked)
             }

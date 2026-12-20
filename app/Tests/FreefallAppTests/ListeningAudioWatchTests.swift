@@ -505,3 +505,11 @@ private func runOverlayErrorReset(_ state: AppState) {
     session.events.screenHold("Old session")
     #expect(state.screenStatus == "Screen paused")
 }
+
+@Test func failedAndSimulatedStepsNeverClaimToHaveOpenedAnApp() {
+    let line = "open \"System Settings\""
+    let failed = ExecOutcome(ok: false, error: "open_timeout", via: "none")
+    #expect(Step.words(for: line, outcome: failed) == "Could not confirm this step (open_timeout)")
+    #expect(Step.words(for: line, outcome: ExecOutcome(ok: true, via: "dry-run")) == "Planned " + line)
+    #expect(Step.words(for: line, outcome: ExecOutcome(ok: true, via: "workspace")) == "Opened System Settings")
+}

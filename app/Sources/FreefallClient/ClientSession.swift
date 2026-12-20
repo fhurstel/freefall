@@ -286,6 +286,9 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if Freefall.isPreview && config.captureMode == .screen && config.targetApp == nil {
+            c.append("mac.verified-open")
+        }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -371,6 +374,7 @@ public final class ClientSession {
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            o["platform"] = .string("macos")
             if let token = config.ownerToken {
                 // Prove the token without sending it, and ask the brain to prove it too.
                 let nonce = BrainLaunch.newOwnerToken()
@@ -1282,6 +1286,29 @@ public final class ClientSession {
             var reason = "unparsed"
             if case .rejected(let r)? = parsed?.result { reason = r }
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
+            return
+        }
+        if cmd.verified_open == true {
+            guard capabilities.contains("mac.verified-open"), case .open(let name) = command,
+                  backend.mode == .drive, backend.targetApp == nil else {
+                finish(cmd, ExecOutcome(ok: false, error: "mode_unavailable", via: "none"))
+                return
+            }
+            work.async { [weak self] in
+                guard let self, self.generation == ticket else { return }
+                let result = MacNavigation.open(name, backend: backend) { self.generation == ticket }
+                DispatchQueue.main.async {
+                    guard self.generation == ticket else { return }
+                    if let node = result.mark, let frame = node.frame, self.overlay != nil {
+                        self.runDraw(cmd, DrawSpec(shape: .ellipse, element: 1), mapping: mapping,
+                                     element: (node, frame), ticket: ticket)
+                    } else if result.mark != nil {
+                        self.finish(cmd, ExecOutcome(ok: false, error: "Cannot highlight the target.", via: "none"))
+                    } else {
+                        self.finish(cmd, result.outcome)
+                    }
+                }
+            }
             return
         }
         if command.element != nil {
