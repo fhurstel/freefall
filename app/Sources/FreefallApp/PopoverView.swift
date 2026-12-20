@@ -262,6 +262,9 @@ struct PopoverView: View {
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
             liveToggle.padding(.bottom, 3)
+            if !state.live, let problem = state.liveProblem {
+                Text(problem).font(T.callout).foregroundStyle(P.hold).fixedSize(horizontal: false, vertical: true)
+            }
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
             Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
                  ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."

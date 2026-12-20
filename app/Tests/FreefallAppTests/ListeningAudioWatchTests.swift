@@ -455,3 +455,22 @@ private func runOverlayErrorReset(_ state: AppState) {
     state.saveInstructions("")
     #expect(state.customInstructions.isEmpty)
 }
+
+@Test func liveUsesOnlyAnOptedInGeminiFallback() {
+    let g = "GEMINI_API_KEY"
+    var lookups = 0
+    func lookup() -> String? { lookups += 1; return "fixture" }
+    #expect(AppState.liveKeys([:], allowInstalled: false, accounts: [g], read: lookup).isEmpty)
+    #expect(AppState.liveKeys([:], allowInstalled: true, accounts: [], read: lookup).isEmpty)
+    #expect(AppState.liveKeys([g: "preview"], allowInstalled: true, accounts: [g], read: lookup)[g] == "preview")
+    #expect(lookups == 0)
+    #expect(AppState.liveKeys([:], allowInstalled: true, accounts: [g], read: lookup)[g] == "fixture")
+    #expect(lookups == 1)
+    #expect(AppState.liveKeys([:], allowInstalled: true, accounts: [g], read: { nil }).isEmpty)
+}
+
+@Test func liveExplainsMissingKeyAndQuotaWithoutEchoingPrivateErrors() {
+    #expect(AppState.liveFailure("no Gemini API key").contains("Settings"))
+    #expect(AppState.liveFailure("429 RESOURCE_EXHAUSTED").contains("quota"))
+    #expect(!AppState.liveFailure("403 credential-in-error").contains("credential-in-error"))
+}

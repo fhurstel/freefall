@@ -369,6 +369,44 @@ final class AppState: ObservableObject {
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
+    @Published var liveProblem: String?
+    @Published var useInstalledGeminiForLive = false {
+        didSet {
+            guard useInstalledGeminiForLive != oldValue else { return }
+            defaults.set(useInstalledGeminiForLive, forKey: "useInstalledGeminiForLive")
+            liveProblem = nil
+            if !useInstalledGeminiForLive { brainSettingsChanged() }
+        }
+    }
+
+    var needsInstalledLiveKey: Bool {
+        Freefall.isPreview && useInstalledGeminiForLive && !firstLook && !quietSessions
+            && !voiceKeptLocal && liveProvider.hasPrefix("gemini-")
+            && provider == ChatGPTPlan.providerName && brainBaseURL(vendor: "gemini") == nil
+            && !keyIsSaved("GEMINI_API_KEY")
+    }
+
+    static func liveFailure(_ error: String) -> String {
+        let why = error.lowercased()
+        if why.contains("no gemini api key") { return "Gemini key unavailable. Check Settings → Voice → Live." }
+        if why.contains("no openai api key") { return "Add an OpenAI key in Settings → Models." }
+        if why.contains("quota") || why.contains("429") || why.contains("resource_exhausted") {
+            return "Live quota reached. Check your provider’s billing and limits."
+        }
+        if why.contains("api_key_invalid") || why.contains("api key not valid") || why.contains("403") || why.contains("401") {
+            return "Live provider rejected access. Check your API key and permissions."
+        }
+        return "Live could not connect. Check the provider and network."
+    }
+
+    static func liveKeys(_ keys: [String: String], allowInstalled: Bool, accounts: [String],
+                         read: () -> String?) -> [String: String] {
+        guard allowInstalled, accounts.contains("GEMINI_API_KEY"), keys["GEMINI_API_KEY"] == nil,
+              let key = read(), !key.isEmpty else { return keys }
+        var result = keys
+        result["GEMINI_API_KEY"] = key
+        return result
+    }
     /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
     @Published var speechModel: String {
         didSet {
@@ -545,6 +583,7 @@ final class AppState: ObservableObject {
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
+        useInstalledGeminiForLive = d.bool(forKey: "useInstalledGeminiForLive")
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
@@ -849,8 +888,12 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.brainAccounts
         let read = self.brainKeys
+        let allowInstalled = self.live && self.needsInstalledLiveKey && self.consent.covers(self.recipients(includeLive: true))
         self.brain.ensure(brainURL: url, providerSpec: self.brainProviderSpec, arguments: self.brainArguments,
-                          keys: { read(accounts) }, done: done)
+                          keys: {
+                              Self.liveKeys(read(accounts), allowInstalled: allowInstalled, accounts: accounts,
+                                            read: KeychainStore.installedGeminiKey)
+                          }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a
@@ -1039,6 +1082,8 @@ final class AppState: ObservableObject {
             guard let self, let s, self.session === s else { return }
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if !l.on && self.live { self.endLive(notify: false) }
+            if l.on { self.liveProblem = nil }
+            else if let error = l.error { self.liveProblem = Self.liveFailure(error) }
         }
         s.events.say = { [weak self] text in
             self?.demoSaid = text
@@ -1388,6 +1433,10 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        if needsInstalledLiveKey && current != nil {
+            liveProblem = "Finish the active task before starting Gemini Live."
+            return
+        }
         if listening { stopListening() }
         mic.deviceID = chosenMicrophone
         beginAudioCapture(requiresLive: true)
@@ -1398,8 +1447,15 @@ final class AppState: ObservableObject {
         }
         live = true
         liveMuted = false
+        liveProblem = nil
         liveDetail = "Starting"
-        if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
+        if needsInstalledLiveKey {
+            // Re-evaluate the key for the owned engine only on an explicit Live request.
+            // The connected handler starts Live after the engine has the requested key.
+            connect()
+        } else if let session, status == .connected {
+            session.startLive(provider: LiveProviders.forApp(liveProvider))
+        } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
     }
 

@@ -398,6 +398,18 @@ struct SettingsView: View {
                 Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+            Section(header: FormHeader("Live")) {
+                LabeledContent("Provider") { Text(state.liveProvider).font(T.callout) }
+                if Freefall.isPreview {
+                    Toggle("Use regular Freefall’s Gemini key for Live", isOn: $state.useInstalledGeminiForLive)
+                        .disabled(state.live)
+                    Text("With ChatGPT plan selected, the preview can use the Gemini key already stored in Freefall’s Keychain when starting its own engine. A key saved in this preview takes priority. Live sends microphone audio and screen content to Google and may incur API charges.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+                Text("To add a separate key, open Settings → Models → API keys and select GEMINI_API_KEY for Gemini or OPENAI_API_KEY for OpenAI.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+                if let problem = state.liveProblem { Text(problem).font(T.callout).foregroundStyle(P.hold) }
+            }
             Section(header: FormHeader("Local voice review")) {
                 Toggle("Review push-to-talk requests before sending", isOn: $state.reviewVoice)
                 Text("Review uses the selected downloaded model or Parakeet v3, with Apple on-device recognition as a backup. Edit the words or discard them. Live uses its own microphone stream.")

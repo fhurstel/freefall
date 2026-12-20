@@ -30,6 +30,16 @@ public enum KeychainStore {
 
     /// Only for handing the key to the brain process the app starts; never shown in the UI.
     public static func read(account: String) -> String? {
+        read(service: service, account: account)
+    }
+
+    /// Opt-in lookup for the Mac preview. Never replace, copy or delete the release item.
+    public static func installedGeminiKey() -> String? {
+        guard Bundle.main.bundleIdentifier == "com.github.fhurstel.freefall.preview" else { return nil }
+        return read(service: "ai.freefall.app", account: "GEMINI_API_KEY")
+    }
+
+    private static func read(service: String, account: String) -> String? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true,
                                 kSecMatchLimit as String: kSecMatchLimitOne]
