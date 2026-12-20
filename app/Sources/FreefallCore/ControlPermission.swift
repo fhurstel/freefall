@@ -14,7 +14,12 @@ public enum ControlPermission {
 
     /// The name System Settings shows for it on macOS `v`.
     public static func name(_ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
-        movesToOverride(v) ? overrideName : "Accessibility"
+        if movesToOverride(v) { return overrideName }
+        // Verified in the pane opened by Privacy_Accessibility on macOS 27.2.1.
+        if v.majorVersion == 27 && v.minorVersion == 2 && v.patchVersion >= 1 {
+            return "Device Control and Data Access"
+        }
+        return "Accessibility"
     }
 
     /// One line under the permission row, nil where the old name still holds.

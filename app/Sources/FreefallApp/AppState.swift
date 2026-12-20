@@ -1482,6 +1482,14 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        // Drive cannot verify or perform actions while macOS is withholding frames.
+        // Check before opening the mic or asking Keychain for a Live key.
+        if effectiveMode == .drive, let problem = checkReadiness(for: .spoken) {
+            wantsLive = false
+            liveProblem = problem.full
+            overlay.model.showError(problem.short)
+            return
+        }
         if needsInstalledLiveKey && current != nil {
             liveProblem = "Finish the active task before starting Gemini Live."
             return

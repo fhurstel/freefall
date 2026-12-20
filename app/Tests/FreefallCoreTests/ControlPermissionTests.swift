@@ -27,3 +27,18 @@ import Testing
         }
     }
 }
+
+@Test func previewDirectsTheUserToItsOwnSwitch() throws {
+    let v = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
+    let pane = ControlPermission.name(v)
+    #expect(pane == "Device Control and Data Access")
+    let control = InputReadiness.accessibility(controlName: pane, preview: true)
+    #expect(control.full.contains(pane))
+    let mic = try #require(InputReadiness.microphone(.denied, preview: true))
+    for message in [control, mic, InputReadiness.screenRecording(preview: true)] {
+        #expect(message.full.contains("turn on Freefall Preview"))
+        #expect(message.short.contains("Freefall Preview") && message.short.count <= 40)
+    }
+    let restricted = try #require(InputReadiness.microphone(.restricted, preview: true))
+    #expect(restricted.full.contains("restricted"))
+}

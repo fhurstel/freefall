@@ -64,8 +64,17 @@ public enum InputReadiness {
 
     static let settings = "System Settings > Privacy & Security"
 
-    public static func screenRecording() -> Problem {
-        Problem(id: "screen-recording", short: "Allow Screen Recording for Freefall",
+    // System Settings lists the two apps separately. Point at the running copy.
+    private static func previewProblem(_ id: String, _ short: String, pane: String) -> Problem {
+        Problem(id: id, short: short,
+                full: "Open \(settings) > \(pane) and turn on Freefall Preview. Regular Freefall has a separate switch.")
+    }
+
+    public static func screenRecording(preview: Bool = Freefall.isPreview) -> Problem {
+        if preview {
+            return previewProblem("screen-recording", "Allow recording for Freefall Preview", pane: "Screen & System Audio Recording")
+        }
+        return Problem(id: "screen-recording", short: "Allow Screen Recording for Freefall",
                 full: "Freefall cannot see the screen: Screen Recording is off for Freefall. Open \(settings) > "
                     + "Screen & System Audio Recording, turn on Freefall (not your terminal), then quit and reopen Freefall. "
                     + "If it is already on, remove Freefall with - and add this copy with +.")
@@ -79,25 +88,31 @@ public enum InputReadiness {
         if !p.screenRecordingWorks { off.append("Screen Recording") }
         if !p.accessibility { off.append(controlName) }
         guard !off.isEmpty else { return nil }
+        if Freefall.isPreview {
+            return "Check the Freefall Preview switch in \(off.joined(separator: " and ")). "
+                + "If it’s already on, remove the old entry, add this copy, then quit and reopen Freefall Preview."
+        }
         return "Already on for Freefall in System Settings? macOS can keep the entry of an older copy after an "
             + "update or a rebuild. In \(off.joined(separator: " and ")), select Freefall, remove it with -, "
             + "add this copy with +, then quit and reopen Freefall."
     }
 
-    public static func accessibility(controlName: String = ControlPermission.name()) -> Problem {
-        Problem(id: "accessibility",
-                short: controlName == "Accessibility" ? "Allow Accessibility for Freefall" : "Allow Freefall in Protection Override",
+    public static func accessibility(controlName: String = ControlPermission.name(), preview: Bool = Freefall.isPreview) -> Problem {
+        if preview { return previewProblem("accessibility", "Allow control for Freefall Preview", pane: controlName) }
+        return Problem(id: "accessibility",
+                short: controlName == ControlPermission.overrideName ? "Allow Freefall in Protection Override" : "Allow Accessibility for Freefall",
                 full: "Freefall cannot read or use other apps: \(controlName) is off for Freefall, so no screen is sent "
                     + "and nothing is clicked or typed. Open \(settings) > \(controlName), turn on Freefall "
                     + "(not your terminal). If it is already on, turn it off and on again, or remove Freefall with - "
                     + "and add this copy with +.")
     }
 
-    public static func microphone(_ state: Microphone) -> Problem? {
+    public static func microphone(_ state: Microphone, preview: Bool = Freefall.isPreview) -> Problem? {
         switch state {
         case .allowed, .notAsked:
             return nil  // not asked yet: starting the mic asks macOS
         case .denied:
+            if preview { return previewProblem("microphone", "Allow the mic for Freefall Preview", pane: "Microphone") }
             return Problem(id: "microphone", short: "Allow the microphone for Freefall",
                            full: "Freefall cannot hear you: the microphone is off for Freefall. Open \(settings) > "
                                + "Microphone and turn on Freefall, or type your request instead.")

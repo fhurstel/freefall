@@ -107,3 +107,38 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     #expect(s.checkReadiness(for: .typed) == nil)
     #expect(recorded().count == 1)
 }
+
+@MainActor @Test func liveDriveChecksEveryGrantBeforeOpeningTheMicrophone() {
+    for p in [
+        InputReadiness.Permissions(screenRecording: true, accessibility: false, microphone: .notAsked),
+        .init(screenRecording: false, accessibility: true, microphone: .allowed),
+        .init(screenRecording: true, accessibility: true, microphone: .denied),
+        .init(screenRecording: true, accessibility: true, microphone: .restricted),
+    ] {
+        let mic = CountingMic()
+        let (s, recorded) = readinessState(p, mic: mic)
+        s.driveConsent = true
+        s.mode = .drive
+        s.setLive(true)
+        #expect(!s.live && !s.wantsLive && mic.starts == 0)
+        #expect(recorded().count == 1)
+        #expect(s.liveProblem == InputReadiness.blocking(p, for: .spoken)?.full)
+        #expect(s.overlay.model.state == .error)
+    }
+}
+
+@MainActor @Test func liveDriveCanStartAfterApprovingControlWithARecentFrame() {
+    let mic = CountingMic()
+    let (s, _) = readinessState(.init(screenRecording: true, accessibility: false, microphone: .notAsked), mic: mic)
+    s.driveConsent = true
+    s.mode = .drive
+    s.setLive(true)
+    #expect(s.liveProblem != nil && mic.starts == 0)
+    s.readPermissions = { .init(screenRecording: false, accessibility: true, microphone: .notAsked) }
+    s.session = ClientSession(config: SessionConfig())
+    s.status = .connected
+    s.session?.noteScreenFrame()
+    s.setLive(true)
+    #expect(s.liveProblem == nil && s.live && mic.starts == 1)
+    s.setLive(false)
+}
