@@ -88,6 +88,12 @@ pub struct InputTextAppend {
     /// not transcribe: handled as speech.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken: Option<bool>,
+    /// Only send when the active Live session has negotiated text input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_text: Option<bool>,
+    /// Pointer position at the start of a reviewed voice request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<Point>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
